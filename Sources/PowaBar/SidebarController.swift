@@ -56,6 +56,7 @@ final class SidebarController: NSObject {
             .environmentObject(state)
             .environmentObject(state.store)
             .environmentObject(state.tabs)
+            .environmentObject(state.pinStatus)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host

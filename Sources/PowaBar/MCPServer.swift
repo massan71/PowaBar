@@ -97,6 +97,12 @@ enum MCPServer {
                                required: ["url"])],
         ["name": "get_open_tabs", "description": "List the tabs open in running Safari and Chromium-based browsers.",
          "inputSchema": schema([:])],
+        ["name": "move_tabs", "description": "Move open tabs to another browser: they open there and close where they were. Pick tabs by address/title text, or all tabs of one browser.",
+         "inputSchema": schema(["to": str("Target browser name, e.g. Safari, Google Chrome"),
+                                "match": str("Move tabs whose address or title contains this text"),
+                                "from": str("Only tabs from this browser"),
+                                "all": ["type": "boolean", "description": "Move every tab of the 'from' browser"]],
+                               required: ["to"])],
         ["name": "save_open_tabs", "description": "Save every open tab (optionally of one browser) into a new folder.",
          "inputSchema": schema(["folder_name": str("Name of the folder to create"), "space": spaceArg,
                                 "browser": str("Only tabs from this browser")], required: ["folder_name"])],
@@ -289,6 +295,28 @@ enum MCPServer {
             var out = tabs.map { "- [\(Browsers.name($0.browserID))\($0.active ? ", active" : "")] \($0.displayTitle) — \($0.url)" }
             out += errors.map { "! \(Browsers.name($0.key)): \($0.value)" }
             return out.isEmpty ? "No open tabs found in running Safari or Chromium browsers." : out.joined(separator: "\n")
+
+        case "move_tabs":
+            func browser(_ name: String) throws -> String {
+                guard let b = Browsers.installed.first(where: { $0.name.localizedCaseInsensitiveContains(name) || $0.bundleID == name }) else {
+                    throw ToolError(message: "Browser “\(name)” is not installed. Installed: \(Browsers.installed.map(\.name).joined(separator: ", "))")
+                }
+                return b.bundleID
+            }
+            let to = try browser(try need("to"))
+            let from = try arg("from").map(browser)
+            let match = arg("match")
+            guard match != nil || (a["all"] as? Bool == true && from != nil) else {
+                throw ToolError(message: "Give 'match', or 'all': true with 'from'.")
+            }
+            let (all, _) = LiveTabsModel.fetchAll()
+            let picked = all.filter { t in
+                t.browserID != to && (from == nil || t.browserID == from)
+                    && (match.map { t.url.localizedCaseInsensitiveContains($0) || t.title.localizedCaseInsensitiveContains($0) } ?? true)
+            }
+            guard !picked.isEmpty else { return "No matching tabs." }
+            let moved = LiveTabsModel.moveSync(picked, to: to)
+            return moved > 0 ? "Moved \(moved) tab(s) to \(Browsers.name(to))." : "Could not move the tabs (browser pages like about: or chrome:// can't move)."
 
         case "save_open_tabs":
             let folderName = try need("folder_name")

@@ -12,6 +12,7 @@ final class AppState: ObservableObject {
     lazy var command = CommandPanelController(state: self)
     lazy var attach = BrowserAttach(state: self)
     lazy var backup = BackupManager(store: store)
+    lazy var pinStatus = PinStatus(store: store)
     /// Browser the sidebar is currently glued to (attach mode).
     @Published var attachedBrowserID: String?
     /// The sidebar is currently glued to a browser window (drives the native look).
@@ -38,6 +39,7 @@ final class AppState: ObservableObject {
         _ = sidebar
         _ = command
         backup.start()
+        pinStatus.start()
         if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browsers.info(id) != nil { lastBrowserID = id }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .compactMap { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }

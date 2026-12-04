@@ -60,6 +60,63 @@ final class LiveTabsModel: ObservableObject {
         }
     }
 
+    /// Tabs that can live in another browser (web pages and files; not about:, chrome:// and the like).
+    static func isMovable(_ t: LiveTab) -> Bool {
+        guard let scheme = URL(string: t.url)?.scheme?.lowercased() else { return false }
+        return ["http", "https", "file"].contains(scheme)
+    }
+
+    /// Moves tabs to another browser: opens them there (in order) and, only once that browser has
+    /// accepted them, closes them where they were. Tabs that can't move (about:, chrome://…) stay.
+    func move(_ list: [LiveTab], to bundleID: String, done: ((Int) -> Void)? = nil) {
+        let movable = list.filter { Self.isMovable($0) && $0.browserID != bundleID }
+        let urls = movable.compactMap { URL(string: $0.url) }
+        guard !urls.isEmpty, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            done?(0); return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: cfg) { _, error in
+            DispatchQueue.main.async {
+                guard error == nil else { done?(0); return }
+                self.closeAll(movable)
+                done?(movable.count)
+            }
+        }
+    }
+
+    private func closeAll(_ list: [LiveTab]) {
+        let ids = Set(list.map(\.id))
+        tabs.removeAll { ids.contains($0.id) }
+        AppleScript.queue.async {
+            Self.closeSync(list)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.refresh() }
+        }
+    }
+
+    /// Closes several tabs; per window from the last index down, so earlier indexes stay valid.
+    static func closeSync(_ list: [LiveTab]) {
+        let ordered = list.sorted { ($0.browserID, $0.windowID, -$0.index) < ($1.browserID, $1.windowID, -$1.index) }
+        for t in ordered {
+            _ = AppleScript.run("tell application id \"\(t.browserID)\" to close tab \(t.index) of window id \(windowRef(t.windowID))")
+        }
+    }
+
+    /// Blocking variant for the MCP server (no main run loop there). Returns how many tabs moved.
+    static func moveSync(_ list: [LiveTab], to bundleID: String) -> Int {
+        let movable = list.filter { isMovable($0) && $0.browserID != bundleID }
+        let urls = movable.compactMap { URL(string: $0.url) }
+        guard !urls.isEmpty, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return 0 }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        let sem = DispatchSemaphore(value: 0)
+        var ok = false
+        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: cfg) { _, error in ok = error == nil; sem.signal() }
+        guard sem.wait(timeout: .now() + 20) == .success, ok else { return 0 }
+        closeSync(movable)
+        return movable.count
+    }
+
     // MARK: - Synchronous helpers (call off the main thread, or from the MCP server)
 
     static func fetchAll() -> ([LiveTab], [String: String]) {

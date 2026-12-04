@@ -12,9 +12,11 @@ struct SidebarView: View {
 
     private var space: Space? { store.currentSpace }
 
-    /// When glued to a browser, only that browser's tabs.
+    @AppStorage("tabsAllBrowsers") private var tabsAllBrowsers = false
+
+    /// When glued to a browser, only that browser's tabs (unless "all browsers" is on).
     private var visibleGroups: [LiveTabsModel.Group] {
-        guard let id = state.attachedBrowserID else { return tabs.groups }
+        guard let id = state.attachedBrowserID, !tabsAllBrowsers else { return tabs.groups }
         return tabs.groups.filter { $0.id == id }
     }
     private var accent: Color { Color(hex: space?.colorHex ?? "#7C5CFF") }
@@ -97,7 +99,20 @@ struct SidebarView: View {
     // MARK: Live tabs
 
     @ViewBuilder private var liveTabsSection: some View {
-        SectionHeader(title: "Open tabs", count: visibleGroups.reduce(0) { $0 + $1.tabs.count }, expanded: $tabsExpanded)
+        HStack(spacing: 0) {
+            SectionHeader(title: "Open tabs", count: visibleGroups.reduce(0) { $0 + $1.tabs.count }, expanded: $tabsExpanded)
+            if state.attachedBrowserID != nil && tabs.groups.count > 1 {
+                Button { tabsAllBrowsers.toggle() } label: {
+                    Image(systemName: tabsAllBrowsers ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(tabsAllBrowsers ? Color.accentColor : .secondary)
+                .help(tabsAllBrowsers ? "Show only this browser's tabs" : "Show tabs from all browsers (drag a tab onto another browser to move it)")
+                .padding(.trailing, 4)
+            }
+        }
         if tabsExpanded {
             ForEach(Array(tabs.errors.keys.sorted()), id: \.self) { bid in
                 Text("\(Browsers.name(bid)): \(tabs.errors[bid] ?? "")")
@@ -110,11 +125,7 @@ struct SidebarView: View {
             }
             ForEach(visibleGroups) { g in
                 if visibleGroups.count > 1 {
-                    HStack(spacing: 6) {
-                        AppIcon(bundleID: g.browser.bundleID).frame(width: 14, height: 14)
-                        Text(g.browser.name).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 6).padding(.top, 4)
+                    BrowserGroupHeader(group: g)
                 }
                 ForEach(g.tabs) { LiveTabRow(tab: $0) }
             }
@@ -398,6 +409,12 @@ struct LiveTabRow: View {
         .contextMenu {
             Button("Switch to Tab") { tabs.activate(tab) }
             if !state.isPinned(tab.url) { Button("Pin to Top") { state.pin(tab: tab) } }
+            Menu("Move to") {
+                ForEach(Browsers.installed.filter { $0.bundleID != tab.browserID }) { b in
+                    Button(b.name) { MoveTabs.run([tab], to: b.bundleID, tabs: tabs) }
+                }
+            }
+            .disabled(!LiveTabsModel.isMovable(tab))
             Menu("Save to Space") {
                 ForEach(state.store.library.spaces) { sp in Button(sp.name) { state.saveTab(tab, spaceID: sp.id) } }
             }
@@ -647,9 +664,24 @@ struct PinnedGrid: View {
 struct PinnedTile: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var tabs: LiveTabsModel
+    @EnvironmentObject var status: PinStatus
     let node: Node
     @Local private var hover = false
     @Local private var dropTarget = false
+
+    /// Services on the local network always show green / red; public sites only show red when down.
+    @ViewBuilder private var healthDot: some View {
+        let h = status.health[node.id] ?? .unknown
+        let local = LocalTrustDelegate.isPrivate(URL(string: node.url ?? "")?.host ?? "")
+        if h == .down || (h == .up && local) {
+            Circle()
+                .fill(h == .up ? Color.green : Color.red)
+                .frame(width: 6, height: 6)
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
+                .padding(5)
+                .help(h == .up ? "Responding" : "Not responding")
+        }
+    }
 
     var body: some View {
         let open = state.tab(for: node)
@@ -664,6 +696,18 @@ struct PinnedTile: View {
             }
         }
         .frame(height: 44)
+        .overlay(alignment: .topLeading) { healthDot }
+        .overlay(alignment: .topTrailing) {
+            if let n = open.flatMap({ PinStatus.badge(fromTitle: $0.title) }) {
+                Text(n > 99 ? "99+" : "\(n)")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 15, minHeight: 15)
+                    .background(Capsule().fill(Color.red))
+                    .offset(x: 3, y: -3)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(dropTarget ? Color.accentColor : active ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
@@ -677,6 +721,10 @@ struct PinnedTile: View {
             state.handlePinDrop(items, before: node.id)
         } isTargeted: { dropTarget = $0 }
         .contextMenu {
+            if let h = status.health[node.id], h != .unknown {
+                Text(h == .up ? "Service is responding" : "Service is not responding")
+                Divider()
+            }
             Button(open == nil ? "Open" : "Switch to Tab") { state.openPinned(node) }
             if let s = node.url, let url = URL(string: s) {
                 Button("Open in New Tab") { state.open(url, browser: state.attachedBrowserID) }
@@ -844,5 +892,65 @@ struct SuggestionRow: View {
                 .fill(selected ? Color.accentColor.opacity(0.25) : .clear)
         )
         .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Moving tabs between browsers
+
+enum MoveTabs {
+    static func run(_ list: [LiveTab], to bundleID: String, tabs: LiveTabsModel) {
+        let skipped = list.filter { !LiveTabsModel.isMovable($0) }.count
+        tabs.move(list, to: bundleID) { moved in
+            guard moved > 0 else {
+                Toast.show(skipped > 0 ? "These tabs can't be moved" : "Couldn't open them in \(Browsers.name(bundleID))",
+                           symbol: "exclamationmark.circle")
+                return
+            }
+            var text = "Moved \(moved) tab\(moved == 1 ? "" : "s") to \(Browsers.name(bundleID))"
+            if skipped > 0 { text += " (\(skipped) left: browser pages)" }
+            Toast.show(text, symbol: "arrow.right.square")
+        }
+    }
+}
+
+/// Browser name above its tabs: drop a tab from another browser here to move it; right-click to move them all.
+struct BrowserGroupHeader: View {
+    @EnvironmentObject var tabs: LiveTabsModel
+    let group: LiveTabsModel.Group
+    @Local private var dropTarget = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            AppIcon(bundleID: group.browser.bundleID).frame(width: 14, height: 14)
+            Text(group.browser.name).font(.caption).foregroundStyle(dropTarget ? Color.accentColor : .secondary)
+            Spacer()
+            if dropTarget {
+                Text("Move here").font(.caption2).foregroundStyle(Color.accentColor)
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(dropTarget ? Color.accentColor.opacity(0.15) : .clear)
+        )
+        .padding(.top, 2)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { items, _ in
+            // Tab rows are dragged as their address: move the matching tab(s) from other browsers.
+            var picked: [LiveTab] = []
+            for u in items {
+                if let t = tabs.tabs.first(where: { $0.url == u && $0.browserID != group.id && !picked.contains($0) }) { picked.append(t) }
+            }
+            guard !picked.isEmpty else { return false }
+            MoveTabs.run(picked, to: group.id, tabs: tabs)
+            return true
+        } isTargeted: { dropTarget = $0 }
+        .contextMenu {
+            Menu("Move All Tabs to") {
+                ForEach(Browsers.installed.filter { $0.bundleID != group.id }) { b in
+                    Button(b.name) { MoveTabs.run(group.tabs, to: b.bundleID, tabs: tabs) }
+                }
+            }
+        }
     }
 }
