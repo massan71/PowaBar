@@ -45,6 +45,7 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 header
                 PinnedGrid()
+                WebSearchField()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         if liveTabsOn { liveTabsSection }
@@ -680,5 +681,70 @@ struct PinnedTile: View {
             Divider()
             Button("Unpin", role: .destructive) { state.unpin(node.id) }
         }
+    }
+}
+
+// MARK: - Web search
+
+/// Small search box under the pinned pages: ↩ searches the web (Settings › Search URL) or opens the
+/// address typed, in the browser the sidebar is attached to. Esc clears it.
+struct WebSearchField: View {
+    @EnvironmentObject var state: AppState
+    @Local private var text = ""
+    @FocusState private var focused: Bool
+
+    private var looksLikeAddress: Bool {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        return !t.contains(" ") && Browsers.normalizedURL(t) != nil
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: looksLikeAddress ? "globe" : "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 14)
+            TextField("Search or enter address", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($focused)
+                .onSubmit(submit)
+                .onExitCommand { text = ""; focused = false }
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
+                .help("Clear")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(focused ? 0.1 : 0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(focused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            state.sidebar.panel.makeKey()
+            focused = true
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+
+    private func submit() {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        let url = looksLikeAddress ? Browsers.normalizedURL(q) : Prefs.webSearchURL(q)
+        guard let url else { return }
+        state.open(url, browser: state.attachedBrowserID)
+        text = ""
+        focused = false
     }
 }
