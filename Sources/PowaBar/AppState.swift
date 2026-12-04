@@ -1,0 +1,313 @@
+import AppKit
+import SwiftUI
+import Combine
+
+/// Central place for actions shared by the sidebar, the command panel and the menu bar.
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    let store = Store.shared
+    let tabs = LiveTabsModel()
+    lazy var sidebar = SidebarController(state: self)
+    lazy var command = CommandPanelController(state: self)
+    lazy var attach = BrowserAttach(state: self)
+    /// Browser the sidebar is currently glued to (attach mode).
+    @Published var attachedBrowserID: String?
+    /// The sidebar is currently glued to a browser window (drives the native look).
+    @Published var sidebarAttached = false
+    /// Colour of the attached browser's toolbar (needs Screen Recording); nil = use the system material.
+    @Published private(set) var toolbarColor: NSColor?
+    private(set) var toolbarColorSource: pid_t?
+
+    func setToolbarColor(_ c: NSColor?, from pid: pid_t?) {
+        toolbarColorSource = pid
+        if c != toolbarColor && !(c != nil && toolbarColor != nil && c!.isEqual(toolbarColor!)) {
+            toolbarColor = c
+            BrowserAttach.log("toolbar colour \(c.map { String(describing: $0) } ?? "none")")
+        }
+        sidebar.applyAppearance()
+    }
+
+    /// The last browser that was frontmost, so "save current page" works even after PowaBar took focus.
+    private(set) var lastBrowserID: String?
+    private var settingsWindow: NSWindow?
+    private var bag: Set<AnyCancellable> = []
+
+    func start() {
+        _ = sidebar
+        _ = command
+        if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browsers.info(id) != nil { lastBrowserID = id }
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .compactMap { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }
+            .sink { [weak self] id in if Browsers.info(id) != nil { self?.lastBrowserID = id } }
+            .store(in: &bag)
+        attach.start()
+        // Forward store changes so views observing AppState also refresh.
+        store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+    }
+
+    // MARK: Spaces
+
+    var currentSpace: Space? { store.currentSpace }
+
+    func selectSpace(_ id: UUID) { store.currentSpaceID = id }
+
+    func cycleSpace(_ delta: Int) {
+        let spaces = store.library.spaces
+        guard !spaces.isEmpty else { return }
+        let i = spaces.firstIndex { $0.id == currentSpace?.id } ?? 0
+        let next = spaces[(i + delta + spaces.count) % spaces.count]
+        store.currentSpaceID = next.id
+        if !sidebar.isVisible { Toast.show(next.name, symbol: next.symbol) }
+    }
+
+    func promptNewSpace() {
+        later {
+            guard let name = Prompt.text("New space", placeholder: "Name") else { return }
+            let palette = ["#7C5CFF", "#2BA6FF", "#22C55E", "#F59E0B", "#EF4444", "#EC4899", "#14B8A6", "#64748B"]
+            let space = Space(name: name, colorHex: palette[self.store.library.spaces.count % palette.count])
+            self.store.update { $0.spaces.append(space) }
+            self.store.currentSpaceID = space.id
+        }
+    }
+
+    func renameSpace(_ id: UUID) {
+        later {
+            guard let s = self.store.library.spaces.first(where: { $0.id == id }),
+                  let name = Prompt.text("Rename space", value: s.name) else { return }
+            self.updateSpace(id) { $0.name = name }
+        }
+    }
+
+    func deleteSpace(_ id: UUID) {
+        later {
+            guard let s = self.store.library.spaces.first(where: { $0.id == id }) else { return }
+            guard self.store.library.spaces.count > 1 else { NSSound.beep(); return }
+            let count = s.items.flattenedLinks().count
+            guard Prompt.confirm("Delete the space “\(s.name)”?",
+                                 message: count > 0 ? "Its \(count) saved links will be deleted too." : "",
+                                 button: "Delete") else { return }
+            self.store.update { $0.spaces.removeAll { $0.id == id } }
+            if self.store.currentSpaceID == id { self.store.currentSpaceID = self.store.library.spaces.first?.id }
+        }
+    }
+
+    func updateSpace(_ id: UUID, _ f: @escaping (inout Space) -> Void) {
+        store.update { lib in
+            if let i = lib.spaceIndex(id) { f(&lib.spaces[i]) }
+        }
+    }
+
+    // MARK: Items
+
+    func open(node: Node, spaceID: UUID?) {
+        guard let s = node.url, let url = URL(string: s) else { return }
+        open(url, spaceID: spaceID)
+    }
+
+    func open(_ url: URL, spaceID: UUID? = nil, browser: String? = nil) {
+        let space = spaceID.flatMap { id in store.library.spaces.first { $0.id == id } } ?? currentSpace
+        let target = browser ?? space?.browserBundleID ?? (Prefs.defaultBrowser.isEmpty ? nil : Prefs.defaultBrowser)
+        Browsers.open(url, bundleID: target)
+        if Prefs.autoHide && sidebar.shownViaMouse { sidebar.hide() }
+    }
+
+    func openAll(in folder: Node, spaceID: UUID) {
+        for (n, _) in (folder.children ?? []).flattenedLinks() {
+            if let s = n.url, let u = URL(string: s) { open(u, spaceID: spaceID) }
+        }
+    }
+
+    func toggleFolder(_ id: UUID) {
+        store.update { $0.mutateNode(id) { $0.expanded.toggle() } }
+    }
+
+    /// Adds a link; when no name is given it starts as the host and is replaced by the page title once fetched.
+    func addLink(_ url: URL, name: String? = nil, spaceID: UUID? = nil, folder: UUID? = nil) {
+        guard let sid = spaceID ?? currentSpace?.id else { return }
+        let placeholder = Browsers.host(url.absoluteString).isEmpty ? url.absoluteString : Browsers.host(url.absoluteString)
+        let node = Node.link(name ?? placeholder, url: url.absoluteString)
+        store.update { lib in
+            guard let i = lib.spaceIndex(sid) else { return }
+            if !lib.spaces[i].items.insertNode(node, intoFolder: folder) { lib.spaces[i].items.append(node) }
+        }
+        guard name == nil else { return }
+        Task { @MainActor in
+            guard let title = await PageTitle.fetch(url) else { return }
+            self.store.update { lib in
+                lib.mutateNode(node.id) { n in if n.name == placeholder { n.name = title } }
+            }
+        }
+    }
+
+    func promptNewLink(spaceID: UUID? = nil, folder: UUID? = nil) {
+        later {
+            let clip = NSPasteboard.general.string(forType: .string).flatMap(Browsers.normalizedURL)
+            guard let raw = Prompt.text("New link", value: clip?.absoluteString ?? "", placeholder: "https://…") else { return }
+            guard let url = Browsers.normalizedURL(raw) else { NSSound.beep(); return }
+            self.addLink(url, spaceID: spaceID, folder: folder)
+        }
+    }
+
+    func pasteLink() {
+        guard let s = NSPasteboard.general.string(forType: .string), let url = Browsers.normalizedURL(s) else {
+            Toast.show("No link on the clipboard", symbol: "exclamationmark.circle"); return
+        }
+        addLink(url)
+        Toast.show("Link saved", symbol: "link")
+    }
+
+    func promptNewFolder(spaceID: UUID? = nil, parent: UUID? = nil) {
+        later {
+            guard let name = Prompt.text("New folder", placeholder: "Name"),
+                  let sid = spaceID ?? self.currentSpace?.id else { return }
+            self.store.update { lib in
+                guard let i = lib.spaceIndex(sid) else { return }
+                lib.spaces[i].items.insertNode(.folder(name), intoFolder: parent)
+            }
+        }
+    }
+
+    func rename(_ node: Node) {
+        later {
+            guard let name = Prompt.text(node.kind == .folder ? "Rename folder" : "Rename link", value: node.name) else { return }
+            self.store.update { $0.mutateNode(node.id) { $0.name = name } }
+        }
+    }
+
+    func editURL(_ node: Node) {
+        later {
+            guard let raw = Prompt.text("Edit link address", value: node.url ?? ""),
+                  let url = Browsers.normalizedURL(raw) else { return }
+            self.store.update { $0.mutateNode(node.id) { $0.url = url.absoluteString } }
+        }
+    }
+
+    func delete(_ node: Node) {
+        later {
+            if node.kind == .folder, !(node.children ?? []).isEmpty {
+                guard Prompt.confirm("Delete the folder “\(node.name)” and everything in it?", button: "Delete") else { return }
+            }
+            self.store.update { $0.removeNode(node.id) }
+        }
+    }
+
+    func move(_ id: UUID, toSpace: UUID, folder: UUID? = nil) {
+        store.update { $0.moveNode(id, toSpace: toSpace, folder: folder) }
+    }
+
+    /// Handles strings dropped on the sidebar: internal node moves, or URLs (links dragged from a browser, live tabs).
+    func handleDrop(_ items: [String], spaceID: UUID?, folder: UUID?) -> Bool {
+        guard let sid = spaceID ?? currentSpace?.id else { return false }
+        var handled = false
+        for item in items {
+            if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))) {
+                handled = store.library.locate(id) != nil
+                move(id, toSpace: sid, folder: folder)
+            } else {
+                for line in item.split(whereSeparator: \.isNewline) {
+                    if let url = Browsers.normalizedURL(String(line)) { addLink(url, spaceID: sid, folder: folder); handled = true }
+                }
+            }
+        }
+        return handled
+    }
+
+    // MARK: Browser
+
+    func saveFrontmostPage() {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard let bid = (front.flatMap { Browsers.info($0) != nil ? $0 : nil }) ?? lastBrowserID else {
+            Toast.show("No browser to save from", symbol: "exclamationmark.circle"); return
+        }
+        let spaceID = currentSpace?.id
+        let spaceName = currentSpace?.name ?? ""
+        AppleScript.queue.async {
+            let page = LiveTabsModel.activePage(in: bid)
+            DispatchQueue.main.async {
+                guard let page, let url = URL(string: page.url) else {
+                    Toast.show("Couldn't read the page from \(Browsers.name(bid))", symbol: "exclamationmark.circle"); return
+                }
+                self.addLink(url, name: page.title.isEmpty ? nil : page.title, spaceID: spaceID)
+                Toast.show("Saved to \(spaceName)", symbol: "checkmark.circle.fill")
+            }
+        }
+    }
+
+    func saveTab(_ tab: LiveTab, spaceID: UUID? = nil) {
+        guard let url = URL(string: tab.url) else { return }
+        addLink(url, name: tab.title.isEmpty ? nil : tab.title, spaceID: spaceID)
+    }
+
+    /// Short description of the page in front, given to Claude as context.
+    func currentPageContext() -> String? {
+        guard Prefs.aiShareCurrentPage, let bid = lastBrowserID,
+              let t = tabs.tabs.first(where: { $0.browserID == bid && $0.active }) else { return nil }
+        return "Current page in \(Browsers.name(bid)): \(t.title) — \(t.url)"
+    }
+
+    // MARK: Windows
+
+    func toggleSide() {
+        UserDefaults.standard.set(Prefs.side == .left ? "right" : "left", forKey: "side")
+        if !sidebar.isVisible { sidebar.show(viaMouse: false) }
+    }
+
+    func openSettings() {
+        if settingsWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
+                             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            w.title = "PowaBar Settings"
+            w.contentView = NSHostingView(rootView: SettingsView().environmentObject(self))
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        sidebar.hide()
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Runs UI work (alerts) after the current event/menu finishes.
+    private func later(_ f: @escaping () -> Void) { DispatchQueue.main.async(execute: f) }
+}
+
+enum DragID {
+    static let prefix = "powabar-node:"
+    static func make(_ id: UUID) -> String { prefix + id.uuidString }
+}
+
+/// Small modal prompts. The sidebar does not auto-hide while one is open (the app is in a modal loop).
+enum Prompt {
+    static func text(_ title: String, message: String = "", value: String = "", placeholder: String = "") -> String? {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        tf.stringValue = value
+        tf.placeholderString = placeholder
+        alert.accessoryView = tf
+        alert.window.initialFirstResponder = tf
+        alert.layout()
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        let r = alert.runModal()
+        let s = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return r == .alertFirstButtonReturn && !s.isEmpty ? s : nil
+    }
+
+    static func confirm(_ title: String, message: String = "", button: String) -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        alert.layout()
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}

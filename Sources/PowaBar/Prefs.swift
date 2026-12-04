@@ -1,0 +1,29 @@
+import Foundation
+
+enum Side: String { case left, right }
+
+/// Settings live in UserDefaults; SwiftUI views use @AppStorage with the same keys and defaults.
+enum Prefs {
+    private static var d: UserDefaults { .standard }
+
+    static var side: Side { Side(rawValue: d.string(forKey: "side") ?? "left") ?? .left }
+    static var width: Double { d.object(forKey: "width") as? Double ?? 300 }
+    static var attachMode: Bool { d.object(forKey: "attachMode") as? Bool ?? true }
+    static var attachBrowser: String { d.string(forKey: "attachBrowser") ?? "" }
+    static var matchBrowserColor: Bool { d.object(forKey: "matchBrowserColor") as? Bool ?? true }
+    static var attachMakeRoom: Bool { d.object(forKey: "attachMakeRoom") as? Bool ?? true }
+    static var edgeTrigger: Bool { d.object(forKey: "edgeTrigger") as? Bool ?? true }
+    static var edgeDelay: Double { d.object(forKey: "edgeDelay") as? Double ?? 0.15 }
+    static var autoHide: Bool { d.object(forKey: "autoHide") as? Bool ?? true }
+    static var hideOnOutsideClick: Bool { d.object(forKey: "hideOnOutsideClick") as? Bool ?? true }
+    static var liveTabs: Bool { d.object(forKey: "liveTabs") as? Bool ?? true }
+    static var defaultBrowser: String { d.string(forKey: "defaultBrowser") ?? "" }
+    static var searchURL: String { d.string(forKey: "searchURL") ?? "https://www.google.com/search?q=%s" }
+    static var aiModel: String { d.string(forKey: "aiModel") ?? "claude-opus-5-5" }
+    static var aiShareCurrentPage: Bool { d.object(forKey: "aiShareCurrentPage") as? Bool ?? true }
+
+    static func webSearchURL(_ query: String) -> URL? {
+        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?"))) ?? query
+        return URL(string: searchURL.replacingOccurrences(of: "%s", with: q))
+    }
+}

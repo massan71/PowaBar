@@ -1,0 +1,69 @@
+# PowaBar
+
+<img src="Resources/AppIcon-1024.png" width="128" alt="PowaBar icon">
+
+An open-source, Arc-style sidebar for **any** macOS browser: spaces, folders and saved links,
+your open tabs, a Spotlight-like command panel, Claude built in, and an MCP server so AI agents
+can organize it for you.
+
+Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
+
+## Features
+
+- **Attached to your browser, like Arc** – while a browser is in front, the sidebar sits beside its window, follows it as it moves or resizes, and nudges the window over so the page is never covered. It wears the browser's own toolbar colour (Safari's per-page tint, Chrome's theme), so the two read as one window. ⌘⇧Space puts it away and gives the space back. Starts with your Mac and stays invisible until a browser comes forward.
+- **Or on the screen edge** – the classic mode (Settings › General): appears when the pointer touches the edge or with ⌘⇧Space.
+- **Spaces** – each with its own color, icon and (optionally) its own browser.
+- **Folders and links** – drag to reorder into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
+- **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save.
+- **Command panel (⌘⌃K)** – fuzzy search across saved links, open tabs, spaces and commands; ⇧↩ searches the web; ⌃↩ asks Claude.
+- **Ask Claude** – streaming answers from the Anthropic API with your own key (stored in the Keychain).
+- **MCP server** – `PowaBar --mcp` lets Claude Code / Claude Desktop search, add, move, open links and read or save your open tabs.
+- **Your data is a file** – `~/Library/Application Support/PowaBar/library.json`, readable and watched live: sync it with Git, Syncthing or any cloud folder.
+
+## Build
+
+Requires Swift 6 (Xcode or just the Command Line Tools).
+
+```bash
+./scripts/build-app.sh
+cp -R build/PowaBar.app /Applications/
+open /Applications/PowaBar.app
+```
+
+Permissions:
+- **Accessibility** – to move the browser window aside (System Settings › Privacy & Security › Accessibility). Without it the sidebar overlaps the window.
+- **Automation** – asked once per browser, to read open tabs.
+- **Screen Recording** – optional, to match the browser's toolbar colour. PowaBar only reads a thin strip at the top of the browser window. Without it the sidebar uses the system material.
+
+Builds are signed with a local certificate named **PowaBar Dev** when your keychain has one, so macOS keeps these permissions across rebuilds; otherwise they are signed ad-hoc and the permissions reset every build. To create the certificate, make a self-signed code-signing certificate with that name in Keychain Access (Certificate Assistant › Create a Certificate › Code Signing).
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| ⌘⇧Space | Show / hide the sidebar |
+| ⌘⌃K | Command panel |
+| ⌘⌃S | Save the current browser page |
+| ⌘⌃L | Move the sidebar to the other side |
+| ⌘⌃→ / ⌘⌃← | Next / previous space |
+
+## Use with Claude Code
+
+```bash
+claude mcp add -s user powabar -- /Applications/PowaBar.app/Contents/MacOS/PowaBar --mcp
+```
+
+Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `create_space`,
+`move_item`, `rename_item`, `delete_item`, `open_url`, `get_open_tabs`, `save_open_tabs`.
+
+## Development
+
+- `POWABAR_DATA_DIR=/tmp/x` uses a separate library file (handy for tests).
+- `--show-sidebar` / `--show-command` open a panel at launch.
+- Icons are drawn in code: edit `scripts/make-icons.swift`, then run `swift scripts/make-icons.swift` to regenerate `Resources/AppIcon.icns` and the menu bar icon.
+- Attach diagnostics: `log stream --info --predicate 'subsystem == "io.github.massan71.powabar"'`.
+
+## Roadmap
+
+Custom shortcuts · Firefox/Zen tabs · pinned items · smart folders and tags · archived tabs ·
+undo/trash · import from Arc and browser bookmarks · localization.

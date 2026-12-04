@@ -1,0 +1,569 @@
+import SwiftUI
+import AppKit
+
+struct SidebarView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var tabs: LiveTabsModel
+    @AppStorage("liveTabs") private var liveTabsOn = true
+    @AppStorage("side") private var side = "left"
+    @AppStorage("tabsExpanded") private var tabsExpanded = true
+    @Local private var rootDropTarget = false
+
+    private var space: Space? { store.currentSpace }
+
+    /// When glued to a browser, only that browser's tabs.
+    private var visibleGroups: [LiveTabsModel.Group] {
+        guard let id = state.attachedBrowserID else { return tabs.groups }
+        return tabs.groups.filter { $0.id == id }
+    }
+    private var accent: Color { Color(hex: space?.colorHex ?? "#7C5CFF") }
+
+    /// Attached: the window's own corner radius on the outer corners, square where it meets the browser.
+    private var corners: VisualEffect.Corners {
+        guard state.sidebarAttached else { return .all(12) }
+        return side == "left" ? .leading(VisualEffect.windowRadius) : .trailing(VisualEffect.windowRadius)
+    }
+    private var shape: UnevenRoundedRectangle {
+        let c = corners
+        return UnevenRoundedRectangle(topLeadingRadius: c.tl, bottomLeadingRadius: c.bl,
+                                      bottomTrailingRadius: c.br, topTrailingRadius: c.tr, style: .continuous)
+    }
+    /// Attached it uses the window-chrome material so it reads as part of the browser window; floating it keeps the space tint.
+    @ViewBuilder private var background: some View {
+        if state.sidebarAttached, let c = state.toolbarColor {
+            Color(nsColor: c).animation(.easeInOut(duration: 0.25), value: c)
+        } else if state.sidebarAttached {
+            VisualEffect(material: .titlebar, corners: corners)
+        } else {
+            VisualEffect(material: .sidebar, corners: corners).overlay(accent.opacity(0.06))
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: side == "left" ? .trailing : .leading) {
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        if liveTabsOn { liveTabsSection }
+                        spaceSection
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(rootDropTarget ? accent.opacity(0.08) : .clear)
+                .dropDestination(for: String.self) { items, _ in
+                    state.handleDrop(items, spaceID: space?.id, folder: nil)
+                } isTargeted: { rootDropTarget = $0 }
+                footer
+            }
+            ResizeHandle()
+        }
+        .background(background)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(state.sidebarAttached ? 0.12 : 0.1), lineWidth: state.sidebarAttached ? 0.5 : 1))
+        .tint(accent)
+        .onExitCommand { state.sidebar.escape() }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: space?.symbol ?? "circle.grid.2x2")
+                .foregroundStyle(accent)
+                .font(.system(size: 14, weight: .semibold))
+            Menu {
+                if let space { SpaceMenu(space: space) }
+            } label: {
+                Text(space?.name ?? "").font(.system(size: 14, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            Spacer()
+            IconButton(symbol: "magnifyingglass", help: "Command panel (⌘⌃K)") { state.command.show() }
+            IconButton(symbol: "gearshape", help: "Settings") { state.openSettings() }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: Live tabs
+
+    @ViewBuilder private var liveTabsSection: some View {
+        SectionHeader(title: "Open tabs", count: visibleGroups.reduce(0) { $0 + $1.tabs.count }, expanded: $tabsExpanded)
+        if tabsExpanded {
+            ForEach(Array(tabs.errors.keys.sorted()), id: \.self) { bid in
+                Text("\(Browsers.name(bid)): \(tabs.errors[bid] ?? "")")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).padding(.bottom, 4)
+            }
+            if tabs.tabs.isEmpty && tabs.errors.isEmpty {
+                Text("No open tabs in Safari or Chromium browsers.")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.bottom, 4)
+            }
+            ForEach(visibleGroups) { g in
+                if visibleGroups.count > 1 {
+                    HStack(spacing: 6) {
+                        AppIcon(bundleID: g.browser.bundleID).frame(width: 14, height: 14)
+                        Text(g.browser.name).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 6).padding(.top, 4)
+                }
+                ForEach(g.tabs) { LiveTabRow(tab: $0) }
+            }
+        }
+        Divider().padding(.vertical, 6)
+    }
+
+    // MARK: Space content
+
+    @ViewBuilder private var spaceSection: some View {
+        if let space {
+            if space.items.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray").font(.title2).foregroundStyle(.secondary)
+                    Text("Drop links or tabs here, or press +").font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            }
+            ForEach(space.items) { NodeRow(node: $0, spaceID: space.id, depth: 0) }
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(store.library.spaces) { sp in
+                        Button { state.selectSpace(sp.id) } label: {
+                            Image(systemName: sp.symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 28, height: 28)
+                                .background(Circle().fill(sp.id == space?.id ? Color(hex: sp.colorHex).opacity(0.25) : .clear))
+                                .foregroundStyle(Color(hex: sp.colorHex))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(sp.name)
+                        .contextMenu { SpaceMenu(space: sp) }
+                        .dropDestination(for: String.self) { items, _ in
+                            state.handleDrop(items, spaceID: sp.id, folder: nil)
+                        }
+                    }
+                }
+            }
+            Menu {
+                Button("New Link…") { state.promptNewLink() }
+                Button("Paste Link from Clipboard") { state.pasteLink() }
+                Button("Save Current Browser Page  ⌘⌃S") { state.saveFrontmostPage() }
+                Button("New Folder…") { state.promptNewFolder() }
+                Divider()
+                Button("New Space…") { state.promptNewSpace() }
+            } label: {
+                Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Add")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+}
+
+// MARK: - Rows
+
+struct NodeRow: View {
+    @EnvironmentObject var state: AppState
+    let node: Node
+    let spaceID: UUID
+    let depth: Int
+    @Local private var hover = false
+    @Local private var dropTarget = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            row
+            if node.kind == .folder && node.expanded {
+                ForEach(node.children ?? []) { child in
+                    AnyView(NodeRow(node: child, spaceID: spaceID, depth: depth + 1))
+                }
+            }
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 7) {
+            if node.kind == .folder {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(node.expanded ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 10)
+                Image(systemName: node.expanded ? "folder.fill" : "folder")
+                    .foregroundStyle(.tint)
+                    .frame(width: 16)
+            } else {
+                Favicon(url: node.url)
+            }
+            Text(node.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if node.kind == .folder && !node.expanded {
+                Text("\((node.children ?? []).count)").font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.leading, CGFloat(depth) * 14 + 6)
+        .padding(.trailing, 6)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(dropTarget ? Color.accentColor.opacity(0.25) : hover ? Color.primary.opacity(0.08) : .clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture {
+            if node.kind == .folder { state.toggleFolder(node.id) } else { state.open(node: node, spaceID: spaceID) }
+        }
+        .help(node.url ?? node.name)
+        .contextMenu { NodeMenu(node: node, spaceID: spaceID) }
+        .draggable(DragID.make(node.id))
+        .modifier(FolderDrop(node: node, spaceID: spaceID, target: $dropTarget))
+    }
+}
+
+private struct FolderDrop: ViewModifier {
+    @EnvironmentObject var state: AppState
+    let node: Node
+    let spaceID: UUID
+    @Binding var target: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if node.kind == .folder {
+            content.dropDestination(for: String.self) { items, _ in
+                state.handleDrop(items, spaceID: spaceID, folder: node.id)
+            } isTargeted: { target = $0 }
+        } else {
+            content
+        }
+    }
+}
+
+struct NodeMenu: View {
+    @EnvironmentObject var state: AppState
+    let node: Node
+    let spaceID: UUID
+
+    var body: some View {
+        if node.kind == .link, let s = node.url, let url = URL(string: s) {
+            Button("Open") { state.open(url, spaceID: spaceID) }
+            Menu("Open In") {
+                ForEach(Browsers.installed) { b in
+                    Button(b.name) { state.open(url, spaceID: spaceID, browser: b.bundleID) }
+                }
+            }
+            Button("Copy Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(s, forType: .string)
+            }
+            Divider()
+            Button("Rename…") { state.rename(node) }
+            Button("Edit Address…") { state.editURL(node) }
+        } else {
+            Button("Open All Links") { state.openAll(in: node, spaceID: spaceID) }
+            Button("New Link Here…") { state.promptNewLink(spaceID: spaceID, folder: node.id) }
+            Button("New Folder Here…") { state.promptNewFolder(spaceID: spaceID, parent: node.id) }
+            Divider()
+            Button("Rename…") { state.rename(node) }
+        }
+        let others = state.store.library.spaces.filter { $0.id != spaceID }
+        if !others.isEmpty {
+            Menu("Move to Space") {
+                ForEach(others) { sp in Button(sp.name) { state.move(node.id, toSpace: sp.id) } }
+            }
+        }
+        Divider()
+        Button("Delete", role: .destructive) { state.delete(node) }
+    }
+}
+
+struct SpaceMenu: View {
+    @EnvironmentObject var state: AppState
+    let space: Space
+
+    static let colors: [(String, String)] = [
+        ("Violet", "#7C5CFF"), ("Blue", "#2BA6FF"), ("Green", "#22C55E"), ("Amber", "#F59E0B"),
+        ("Red", "#EF4444"), ("Pink", "#EC4899"), ("Teal", "#14B8A6"), ("Slate", "#64748B"),
+    ]
+    static let symbols = ["circle.grid.2x2", "house", "briefcase", "book", "graduationcap", "hammer",
+                          "paintbrush", "gamecontroller", "cart", "heart", "star", "leaf", "airplane", "music.note"]
+
+    var body: some View {
+        Button("Rename Space…") { state.renameSpace(space.id) }
+        Menu("Color") {
+            ForEach(Self.colors, id: \.1) { name, hex in
+                Button { state.updateSpace(space.id) { $0.colorHex = hex } } label: {
+                    Text(space.colorHex == hex ? "✓ \(name)" : name)
+                }
+            }
+        }
+        Menu("Icon") {
+            ForEach(Self.symbols, id: \.self) { sym in
+                Button { state.updateSpace(space.id) { $0.symbol = sym } } label: { Label(sym, systemImage: sym) }
+            }
+        }
+        Menu("Open Links In") {
+            Button(space.browserBundleID == nil ? "✓ Default Browser" : "Default Browser") {
+                state.updateSpace(space.id) { $0.browserBundleID = nil }
+            }
+            ForEach(Browsers.installed) { b in
+                Button(space.browserBundleID == b.bundleID ? "✓ \(b.name)" : b.name) {
+                    state.updateSpace(space.id) { $0.browserBundleID = b.bundleID }
+                }
+            }
+        }
+        Divider()
+        Button("New Space…") { state.promptNewSpace() }
+        Button("Delete Space…", role: .destructive) { state.deleteSpace(space.id) }
+    }
+}
+
+struct LiveTabRow: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var tabs: LiveTabsModel
+    let tab: LiveTab
+    @Local private var hover = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Favicon(url: tab.url)
+            Text(tab.displayTitle).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            if hover {
+                Button { tabs.close(tab) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close tab")
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 6)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(tab.active ? Color.accentColor.opacity(0.16) : hover ? Color.primary.opacity(0.08) : .clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { tabs.activate(tab) }
+        .help(tab.url)
+        .draggable(tab.url)
+        .contextMenu {
+            Button("Switch to Tab") { tabs.activate(tab) }
+            Menu("Save to Space") {
+                ForEach(state.store.library.spaces) { sp in Button(sp.name) { state.saveTab(tab, spaceID: sp.id) } }
+            }
+            Button("Copy Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(tab.url, forType: .string)
+            }
+            Divider()
+            Button("Close Tab") { tabs.close(tab) }
+        }
+    }
+}
+
+// MARK: - Small components
+
+struct SectionHeader: View {
+    let title: String
+    let count: Int
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.5)
+                Text("\(count)").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct IconButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @Local private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hover ? Color.primary.opacity(0.08) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .onHover { hover = $0 }
+        .help(help)
+    }
+}
+
+struct ResizeHandle: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        Color.clear
+            .frame(width: 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { _ in state.sidebar.resize(toPointerX: NSEvent.mouseLocation.x) }
+                .onEnded { _ in state.sidebar.endResize() })
+    }
+}
+
+struct Favicon: View {
+    let url: String?
+    @Local private var image: NSImage?
+
+    init(url: String?) {
+        self.url = url
+        _image = Local(wrappedValue: FaviconCache.shared.cached(Self.host(url)))
+    }
+
+    private static func host(_ url: String?) -> String { url.flatMap { URL(string: $0)?.host } ?? "" }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "globe").resizable().foregroundStyle(.secondary)
+            }
+        }
+        .aspectRatio(contentMode: .fit)
+        .frame(width: 16, height: 16)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .task(id: Self.host(url)) {
+            let h = Self.host(url)
+            guard !h.isEmpty else { return }
+            if let img = await FaviconCache.shared.load(h) { image = img }
+        }
+    }
+}
+
+struct AppIcon: View {
+    let bundleID: String
+    var body: some View {
+        if let img = Browsers.icon(bundleID) {
+            Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+        } else {
+            Image(systemName: "app")
+        }
+    }
+}
+
+struct VisualEffect: NSViewRepresentable {
+    /// Corner radii (top-leading, bottom-leading, bottom-trailing, top-trailing).
+    struct Corners: Equatable {
+        var tl: CGFloat, bl: CGFloat, br: CGFloat, tr: CGFloat
+        static func all(_ r: CGFloat) -> Corners { Corners(tl: r, bl: r, br: r, tr: r) }
+        static func leading(_ r: CGFloat) -> Corners { Corners(tl: r, bl: r, br: 0, tr: 0) }
+        static func trailing(_ r: CGFloat) -> Corners { Corners(tl: 0, bl: 0, br: r, tr: r) }
+        var maxRadius: CGFloat { max(tl, bl, br, tr) }
+    }
+    /// Corner radius of a standard macOS window with a toolbar (measured on Chrome/Safari).
+    static let windowRadius: CGFloat = 16
+
+    var material: NSVisualEffectView.Material = .sidebar
+    var corners: Corners = .all(12)
+
+    init(material: NSVisualEffectView.Material = .sidebar, radius: CGFloat = 12) {
+        self.material = material; self.corners = .all(radius)
+    }
+    init(material: NSVisualEffectView.Material, corners: Corners) {
+        self.material = material; self.corners = corners
+    }
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.blendingMode = .behindWindow
+        v.state = .active
+        updateNSView(v, context: context)
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        if v.material != material { v.material = material }
+        if context.coordinator.corners != corners {
+            context.coordinator.corners = corners
+            v.maskImage = Self.mask(corners)
+        }
+    }
+
+    final class Coordinator { var corners: Corners? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Stretchable mask: SwiftUI's clipShape does not clip an NSVisualEffectView's blur.
+    static func mask(_ c: Corners) -> NSImage {
+        let r = max(c.maxRadius, 1)
+        let side = r * 2 + 1
+        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            // y is up: "top" corners are at maxY.
+            let p = NSBezierPath()
+            p.move(to: NSPoint(x: rect.minX + c.bl, y: rect.minY))
+            p.line(to: NSPoint(x: rect.maxX - c.br, y: rect.minY))
+            p.appendArc(withCenter: NSPoint(x: rect.maxX - c.br, y: rect.minY + c.br), radius: c.br, startAngle: 270, endAngle: 360)
+            p.line(to: NSPoint(x: rect.maxX, y: rect.maxY - c.tr))
+            p.appendArc(withCenter: NSPoint(x: rect.maxX - c.tr, y: rect.maxY - c.tr), radius: c.tr, startAngle: 0, endAngle: 90)
+            p.line(to: NSPoint(x: rect.minX + c.tl, y: rect.maxY))
+            p.appendArc(withCenter: NSPoint(x: rect.minX + c.tl, y: rect.maxY - c.tl), radius: c.tl, startAngle: 90, endAngle: 180)
+            p.line(to: NSPoint(x: rect.minX, y: rect.minY + c.bl))
+            p.appendArc(withCenter: NSPoint(x: rect.minX + c.bl, y: rect.minY + c.bl), radius: c.bl, startAngle: 180, endAngle: 270)
+            p.close()
+            p.fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.resizingMode = .stretch
+        return img
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        let v = UInt64(s, radix: 16) ?? 0x7C5CFF
+        self.init(.sRGB,
+                  red: Double((v >> 16) & 0xFF) / 255,
+                  green: Double((v >> 8) & 0xFF) / 255,
+                  blue: Double(v & 0xFF) / 255)
+    }
+}

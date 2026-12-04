@@ -1,0 +1,314 @@
+import AppKit
+import ApplicationServices
+import ServiceManagement
+import os.log
+
+/// Attach mode: while a browser is frontmost, the sidebar sits glued to the side of its window
+/// (like Arc), follows it when it moves or resizes, and goes away when another app comes forward.
+///
+/// With Accessibility access the browser window is also nudged over so the sidebar never covers
+/// the page; without it the sidebar follows the window read-only (via the window server).
+final class BrowserAttach {
+    unowned let state: AppState
+    /// Flush with the window, like Arc: the sidebar reads as part of the browser.
+    static let gap: CGFloat = 0
+
+    private var target: NSRunningApplication?
+    private var timer: Timer?
+    private var lastWin: Win?
+    private var lastColorSample = Date.distantPast
+    private var sampling = false
+
+    var hasTarget: Bool { target != nil }
+
+    init(state: AppState) { self.state = state }
+
+    struct Win {
+        let frame: NSRect          // Cocoa coordinates (origin bottom-left of the primary screen)
+        let ax: AXUIElement?
+        let fullScreen: Bool
+    }
+
+    // MARK: Lifecycle
+
+    func start() {
+        let nc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            self?.frontmostChanged(n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        }
+        nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if let self, app?.processIdentifier == self.target?.processIdentifier { self.stop() }
+        }
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if !Prefs.attachMode && self.target != nil { self.stop() }
+            if Prefs.attachMode && self.target == nil { self.frontmostChanged(NSWorkspace.shared.frontmostApplication) }
+        }
+        if Prefs.attachMode { firstRunSetup() }
+        frontmostChanged(NSWorkspace.shared.frontmostApplication)
+    }
+
+    /// Once: ask for Accessibility and start with the Mac, so the sidebar is there whenever the browser is.
+    private func firstRunSetup() {
+        let d = UserDefaults.standard
+        if !d.bool(forKey: "didAskAccessibility") {
+            d.set(true, forKey: "didAskAccessibility")
+            Self.requestAccessibility()
+        }
+        if !d.bool(forKey: "didAskScreenRecording") {
+            d.set(true, forKey: "didAskScreenRecording")
+            Task { @MainActor in ToolbarColor.requestAccess() }
+        }
+        if !d.bool(forKey: "didRegisterLoginItem") {
+            d.set(true, forKey: "didRegisterLoginItem")
+            try? SMAppService.mainApp.register()
+        }
+    }
+
+    static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    /// Diagnostics: `log stream --predicate 'subsystem == "io.github.massan71.powabar"'`
+    static func log(_ msg: String) { os_log("%{public}@", log: osLog, type: .default, msg) }
+    private static let osLog = OSLog(subsystem: "io.github.massan71.powabar", category: "attach")
+
+    static func requestAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    static func openAccessibilitySettings() {
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(u)
+        }
+    }
+
+    private func isCandidate(_ app: NSRunningApplication) -> Bool {
+        guard let id = app.bundleIdentifier, Browsers.info(id) != nil else { return false }
+        let only = Prefs.attachBrowser
+        return only.isEmpty || only == id
+    }
+
+    func frontmostChanged(_ app: NSRunningApplication?) {
+        guard Prefs.attachMode else { return }
+        // Our own alerts and settings window: keep whatever is showing.
+        if app?.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
+        guard let app, isCandidate(app) else {
+            if target != nil { Self.log("detach: \(app?.bundleIdentifier ?? "nil") is frontmost") }
+            stop(); return
+        }
+        Self.log("target \(app.bundleIdentifier ?? "?") ax=\(Self.isTrusted)")
+        let changed = target?.processIdentifier != app.processIdentifier
+        target = app
+        state.attachedBrowserID = app.bundleIdentifier
+        if timer == nil {
+            let t = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.tick() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+        if changed { lastWin = nil }
+        tick()
+        if Prefs.liveTabs { state.tabs.refresh() }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        target = nil
+        lastWin = nil
+        state.attachedBrowserID = nil
+        state.sidebar.detach()
+    }
+
+    // MARK: Layout
+
+    private var width: CGFloat { CGFloat(min(max(Prefs.width, 220), 560)) }
+
+    /// Called when the user collapses or expands the attached sidebar (⌘⇧Space).
+    func collapseChanged() {
+        guard let win = lastWin ?? target.flatMap(frontWindow) else { return }
+        if state.sidebar.collapsed {
+            state.sidebar.detach()
+            // Give the room back to the browser window if we took it.
+            guard let ax = win.ax, let screen = screen(for: win.frame) else { return }
+            let vf = screen.visibleFrame
+            let room = width + Self.gap
+            var f = win.frame
+            if Prefs.side == .left, abs(f.minX - (vf.minX + room)) < 3 {
+                f.origin.x = vf.minX; f.size.width += room
+            } else if Prefs.side == .right, abs(f.maxX - (vf.maxX - room)) < 3 {
+                f.size.width += room
+            } else { return }
+            Self.setFrame(ax, f)
+        } else {
+            tick()
+        }
+    }
+
+    /// While the user drags the sidebar's inner edge, the browser window's edge moves with it.
+    func followResize(anchor: CGFloat, width w: CGFloat) {
+        guard let win = lastWin, let ax = win.ax else { return }
+        var f = win.frame
+        if Prefs.side == .left {
+            let minX = anchor + w + Self.gap
+            f.size.width = max(f.maxX - minX, 480); f.origin.x = minX
+        } else {
+            let maxX = anchor - w - Self.gap
+            f.size.width = max(maxX - f.minX, 480)
+        }
+        Self.setFrame(ax, f)
+    }
+
+    func tick() {
+        guard Prefs.attachMode, let app = target else { return }
+        guard let win = frontWindow(app) else {
+            if lastWin != nil || state.sidebar.isAttached { Self.log("no window for \(app.bundleIdentifier ?? "?")") }
+            lastWin = nil; state.sidebar.detach(); return
+        }
+        if lastWin == nil { Self.log("window \(win.frame) ax=\(win.ax != nil) collapsed=\(state.sidebar.collapsed)") }
+        lastWin = win
+        guard let screen = screen(for: win.frame) else { return }
+        if win.fullScreen || win.frame.equalTo(screen.frame) { state.sidebar.detach(); return }
+        if state.sidebar.collapsed { return }
+
+        let w = width, gap = Self.gap
+        let vf = screen.visibleFrame
+        var frame = win.frame
+
+        // Make room so the sidebar does not cover the page (only when the user is not dragging).
+        if Prefs.attachMakeRoom, let ax = win.ax, NSEvent.pressedMouseButtons == 0 {
+            var wanted = frame
+            // Overlapping, or a few points short of the screen edge: snap so the sidebar meets the edge exactly.
+            let snap: CGFloat = 24
+            if Prefs.side == .left, abs(frame.minX - (vf.minX + w + gap)) > 0.5, frame.minX < vf.minX + w + gap + snap {
+                wanted.origin.x = vf.minX + w + gap
+                wanted.size.width = max(frame.maxX - wanted.minX, 480)
+            } else if Prefs.side == .right, abs(frame.maxX - (vf.maxX - w - gap)) > 0.5, frame.maxX > vf.maxX - w - gap - snap {
+                wanted.size.width = max(vf.maxX - w - gap - frame.minX, 480)
+                wanted.origin.x = min(frame.minX, vf.maxX - w - gap - wanted.width)
+            }
+            if wanted != frame, Self.setFrame(ax, wanted) { frame = wanted }
+        }
+
+        var side: NSRect
+        if Prefs.side == .left {
+            side = NSRect(x: frame.minX - w - gap, y: frame.minY, width: w, height: frame.height)
+            if side.minX < screen.frame.minX { side.origin.x = frame.minX }          // no room: overlay
+        } else {
+            side = NSRect(x: frame.maxX + gap, y: frame.minY, width: w, height: frame.height)
+            if side.maxX > screen.frame.maxX { side.origin.x = frame.maxX - w }      // no room: overlay
+        }
+        state.sidebar.attach(to: side.integral)
+        sampleToolbarColor(app: app, frame: frame)
+    }
+
+    /// About once a second (and right away for a new window) pick up the browser's toolbar colour.
+    private func sampleToolbarColor(app: NSRunningApplication, frame: NSRect) {
+        guard Prefs.matchBrowserColor, !sampling else { return }
+        let fresh = state.toolbarColorSource != app.processIdentifier
+        guard fresh || Date().timeIntervalSince(lastColorSample) > 1 else { return }
+        lastColorSample = Date()
+        sampling = true
+        let pid = app.processIdentifier
+        let cg = CGRect(x: frame.minX, y: Self.primaryHeight - frame.maxY, width: frame.width, height: frame.height)
+        Task { @MainActor [weak self] in
+            let color = await ToolbarColor.sample(pid: pid, cgFrame: cg)
+            guard let self else { return }
+            self.sampling = false
+            guard let color, self.target?.processIdentifier == pid else { return }
+            self.state.setToolbarColor(color, from: pid)
+        }
+    }
+
+    private func screen(for frame: NSRect) -> NSScreen? {
+        let c = NSPoint(x: frame.midX, y: frame.midY)
+        return NSScreen.screens.first { NSMouseInRect(c, $0.frame, false) }
+            ?? NSScreen.screens.max { $0.frame.intersection(frame).width * $0.frame.intersection(frame).height
+                < $1.frame.intersection(frame).width * $1.frame.intersection(frame).height }
+    }
+
+    // MARK: Window discovery
+
+    private static var primaryHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
+
+    /// Converts between the top-left origin used by AX / CGWindow and Cocoa's bottom-left origin.
+    private static func flip(_ r: CGRect) -> NSRect {
+        NSRect(x: r.minX, y: primaryHeight - r.minY - r.height, width: r.width, height: r.height)
+    }
+
+    func frontWindow(_ app: NSRunningApplication) -> Win? {
+        if Self.isTrusted, let w = axFrontWindow(app) { return w }
+        return cgFrontWindow(app)
+    }
+
+    private func axFrontWindow(_ app: NSRunningApplication) -> Win? {
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.15)
+        guard let win = Self.element(axApp, kAXFocusedWindowAttribute) ?? Self.element(axApp, kAXMainWindowAttribute) else {
+            return nil
+        }
+        // Popups, extension bubbles, palettes: keep following the last real window.
+        if let sub = Self.string(win, kAXSubroleAttribute), sub != (kAXStandardWindowSubrole as String) {
+            return lastWin
+        }
+        if Self.bool(win, kAXMinimizedAttribute) == true { return nil }
+        guard let p = Self.point(win, kAXPositionAttribute), let s = Self.size(win, kAXSizeAttribute) else { return nil }
+        let frame = Self.flip(CGRect(origin: p, size: s))
+        return Win(frame: frame, ax: win, fullScreen: Self.bool(win, "AXFullScreen") == true)
+    }
+
+    private func cgFrontWindow(_ app: NSRunningApplication) -> Win? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        for info in list {
+            guard (info[kCGWindowOwnerPID as String] as? pid_t) == app.processIdentifier,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  let b = info[kCGWindowBounds as String] as? [String: Any],
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  r.width > 300, r.height > 200 else { continue }
+            return Win(frame: Self.flip(r), ax: nil, fullScreen: false)
+        }
+        return nil
+    }
+
+    @discardableResult
+    static func setFrame(_ win: AXUIElement, _ frame: NSRect) -> Bool {
+        var origin = CGPoint(x: frame.minX, y: primaryHeight - frame.maxY)
+        var size = CGSize(width: frame.width, height: frame.height)
+        guard let pv = AXValueCreate(.cgPoint, &origin), let sv = AXValueCreate(.cgSize, &size) else { return false }
+        // Size, then position, then size again: avoids the window being clamped by the screen edge mid-move.
+        AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sv)
+        let ok = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pv) == .success
+        AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sv)
+        return ok
+    }
+
+    // MARK: AX helpers
+
+    private static func value(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success else { return nil }
+        return v
+    }
+
+    private static func element(_ el: AXUIElement, _ attr: String) -> AXUIElement? {
+        guard let v = value(el, attr), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+        return (v as! AXUIElement)
+    }
+
+    private static func string(_ el: AXUIElement, _ attr: String) -> String? { value(el, attr) as? String }
+
+    private static func bool(_ el: AXUIElement, _ attr: String) -> Bool? { (value(el, attr) as? NSNumber)?.boolValue }
+
+    private static func point(_ el: AXUIElement, _ attr: String) -> CGPoint? {
+        guard let v = value(el, attr), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var p = CGPoint.zero
+        return AXValueGetValue(v as! AXValue, .cgPoint, &p) ? p : nil
+    }
+
+    private static func size(_ el: AXUIElement, _ attr: String) -> CGSize? {
+        guard let v = value(el, attr), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var s = CGSize.zero
+        return AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
+    }
+}
