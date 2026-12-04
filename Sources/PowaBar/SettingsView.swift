@@ -28,6 +28,7 @@ private struct GeneralSettings: View {
     @AppStorage("liveTabs") private var liveTabs = true
     @AppStorage("defaultBrowser") private var defaultBrowser = ""
     @AppStorage("searchURL") private var searchURL = "https://www.google.com/search?q=%s"
+    @AppStorage("searchSuggestions") private var searchSuggestions = true
     @Local private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -92,6 +93,9 @@ private struct GeneralSettings: View {
                 Text("Open tabs are read with AppleScript; macOS asks once per browser for Automation access. Firefox-based browsers can't be read this way yet.")
                     .font(.caption).foregroundStyle(.secondary)
                 TextField("Web search URL (%s = query)", text: $searchURL)
+                Toggle("Suggestions from the search engine while typing", isOn: $searchSuggestions)
+                Text("The search box under the pinned pages suggests your own pages first. With this on, what you type there is also sent to the search engine (Google, Bing, DuckDuckGo or Brave, matching the search URL; Google otherwise) to get suggestions.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: $launchAtLogin)

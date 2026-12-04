@@ -13,7 +13,7 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **Attached to your browser, like Arc** – while a browser is in front, the sidebar sits beside its window, follows it as it moves or resizes, and nudges the window over so the page is never covered. It wears the browser's own toolbar colour (Safari's per-page tint, Chrome's theme), so the two read as one window. ⌘⇧Space puts it away and gives the space back. Starts with your Mac and stays invisible until a browser comes forward.
 - **Or on the screen edge** – the classic mode (Settings › General): appears when the pointer touches the edge or with ⌘⇧Space.
 - **Pinned pages** – tiles at the top of the sidebar, four per row and the same in every space, like Arc's favourites. Click switches to the page's tab when it is open (or opens it); drag tiles to reorder, drop links or tabs to pin, ⌘⌃P pins the page in front.
-- **Web search box** – under the pinned pages: type and press ↩ to search the web (search engine in Settings) or open an address, in the browser the sidebar is attached to.
+- **Web search box** – under the pinned pages: type and press ↩ to search the web (search engine in Settings) or open an address, in the browser the sidebar is attached to. While you type it suggests your pinned pages, open tabs and saved links, then the search engine's suggestions (Google, Bing, DuckDuckGo or Brave; can be turned off); ↑↓ pick one.
 - **Spaces** – each with its own color, icon and (optionally) its own browser.
 - **Folders and links** – drag to reorder into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
 - **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save.
@@ -74,7 +74,7 @@ Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `crea
 ## Development
 
 - `POWABAR_DATA_DIR=/tmp/x` uses a separate library file (handy for tests).
-- `--show-sidebar` / `--show-command` open a panel at launch.
+- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box.
 - Icons are drawn in code: edit `scripts/make-icons.swift`, then run `swift scripts/make-icons.swift` to regenerate `Resources/AppIcon.icns` and the menu bar icon.
 - Attach diagnostics: `log stream --info --predicate 'subsystem == "io.github.massan71.powabar"'`.
 

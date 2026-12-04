@@ -19,6 +19,8 @@ enum Prefs {
     static var hideOnOutsideClick: Bool { d.object(forKey: "hideOnOutsideClick") as? Bool ?? true }
     static var liveTabs: Bool { d.object(forKey: "liveTabs") as? Bool ?? true }
     static var defaultBrowser: String { d.string(forKey: "defaultBrowser") ?? "" }
+    /// Suggestions from the search engine while typing in the sidebar's search box.
+    static var searchSuggestions: Bool { d.object(forKey: "searchSuggestions") as? Bool ?? true }
     static var searchURL: String { d.string(forKey: "searchURL") ?? "https://www.google.com/search?q=%s" }
     static var aiModel: String { d.string(forKey: "aiModel") ?? "claude-opus-5-5" }
     static var aiShareCurrentPage: Bool { d.object(forKey: "aiShareCurrentPage") as? Bool ?? true }

@@ -687,9 +687,11 @@ struct PinnedTile: View {
 // MARK: - Web search
 
 /// Small search box under the pinned pages: ↩ searches the web (Settings › Search URL) or opens the
-/// address typed, in the browser the sidebar is attached to. Esc clears it.
+/// address typed, in the browser the sidebar is attached to. While typing it suggests pinned pages,
+/// open tabs and saved links, then the search engine's suggestions; ↑↓ pick one. Esc clears it.
 struct WebSearchField: View {
     @EnvironmentObject var state: AppState
+    @StateObject private var suggest = SuggestModel()
     @Local private var text = ""
     @FocusState private var focused: Bool
 
@@ -699,6 +701,33 @@ struct WebSearchField: View {
     }
 
     var body: some View {
+        VStack(spacing: 2) {
+            field
+            if !text.isEmpty && !suggest.items.isEmpty {
+                VStack(spacing: 1) {
+                    ForEach(Array(suggest.items.enumerated()), id: \.element.id) { i, item in
+                        SuggestionRow(item: item, selected: suggest.selection == i)
+                            .onTapGesture { choose(item) }
+                            .onHover { if $0 { suggest.selection = i } }
+                    }
+                }
+                .padding(3)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05))
+                )
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        .onChange(of: text) { _, t in suggest.update(t, state: state) }
+        .onAppear {
+            // Development: `--search <text>` starts with the box filled in.
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--search"), i + 1 < args.count, text.isEmpty { text = args[i + 1] }
+        }
+    }
+
+    private var field: some View {
         HStack(spacing: 6) {
             Image(systemName: looksLikeAddress ? "globe" : "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
@@ -709,9 +738,11 @@ struct WebSearchField: View {
                 .font(.system(size: 12))
                 .focused($focused)
                 .onSubmit(submit)
-                .onExitCommand { text = ""; focused = false }
+                .onExitCommand { clear() }
+                .onKeyPress(.downArrow) { suggest.move(1); return .handled }
+                .onKeyPress(.upArrow) { suggest.move(-1); return .handled }
             if !text.isEmpty {
-                Button { text = "" } label: {
+                Button { clear() } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 11))
                 }
                 .buttonStyle(.plain)
@@ -734,17 +765,68 @@ struct WebSearchField: View {
             state.sidebar.panel.makeKey()
             focused = true
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
+    }
+
+    private func clear() {
+        text = ""
+        suggest.clear()
+        focused = false
     }
 
     private func submit() {
+        if let i = suggest.selection, suggest.items.indices.contains(i) { choose(suggest.items[i]); return }
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let url = looksLikeAddress ? Browsers.normalizedURL(q) : Prefs.webSearchURL(q)
         guard let url else { return }
         state.open(url, browser: state.attachedBrowserID)
-        text = ""
-        focused = false
+        clear()
+    }
+
+    private func choose(_ item: Suggestion) {
+        switch item.kind {
+        case .pinned(let n): state.openPinned(n)
+        case .tab(let t): state.tabs.activate(t)
+        case .link(let n):
+            if let s = n.url, let u = URL(string: s) { state.open(u, browser: state.attachedBrowserID) }
+        case .web(let phrase):
+            if let u = Prefs.webSearchURL(phrase) { state.open(u, browser: state.attachedBrowserID) }
+        }
+        clear()
+    }
+}
+
+struct SuggestionRow: View {
+    let item: Suggestion
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if case .web = item.kind {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 14)
+            } else {
+                Favicon(url: item.url, size: 14)
+            }
+            Text(item.title).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 4)
+            if let badge = item.badge {
+                Text(badge)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 6)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.25) : .clear)
+        )
+        .contentShape(Rectangle())
     }
 }
