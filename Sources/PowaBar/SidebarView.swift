@@ -463,10 +463,9 @@ struct Favicon: View {
     init(url: String?, size: CGFloat = 16) {
         self.url = url
         self.size = size
-        _image = Local(wrappedValue: FaviconCache.shared.cached(Self.host(url)))
+        _image = Local(wrappedValue: FaviconCache.shared.cached(FaviconCache.key(url)))
     }
 
-    private static func host(_ url: String?) -> String { url.flatMap { URL(string: $0)?.host } ?? "" }
 
     var body: some View {
         Group {
@@ -479,10 +478,10 @@ struct Favicon: View {
         .aspectRatio(contentMode: .fit)
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.19))
-        .task(id: Self.host(url)) {
-            let h = Self.host(url)
-            guard !h.isEmpty else { return }
-            if let img = await FaviconCache.shared.load(h) { image = img }
+        .task(id: FaviconCache.key(url)) {
+            let k = FaviconCache.key(url)
+            guard !k.isEmpty else { return }
+            if let img = await FaviconCache.shared.load(k) { image = img }
         }
     }
 }

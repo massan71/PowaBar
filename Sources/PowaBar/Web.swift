@@ -5,9 +5,7 @@ import Security
 enum PageTitle {
     static func fetch(_ url: URL) async -> String? {
         guard url.scheme == "http" || url.scheme == "https" else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 8)
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) PowaBar", forHTTPHeaderField: "User-Agent")
-        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        guard let (data, _) = try? await LocalTrustDelegate.session.data(from: url) else { return nil }
         let html = String(decoding: data.prefix(400_000), as: UTF8.self)
         guard let r = html.range(of: "<title[^>]*>[\\s\\S]*?</title>", options: [.regularExpression, .caseInsensitive]) else { return nil }
         var s = String(html[r])
@@ -21,7 +19,45 @@ enum PageTitle {
     }
 }
 
-/// In-memory favicon cache. Icons are fetched from the site itself (no third-party icon service).
+/// URLSession for fetching titles and icons of the user's own pages. Servers on the local network
+/// (home lab, NAS, router, Home Assistant, Proxmox…) usually have self-signed certificates, so for
+/// private addresses only those are accepted; public sites get normal certificate checks.
+final class LocalTrustDelegate: NSObject, URLSessionDelegate {
+    static let session = URLSession(configuration: {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 8
+        c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) PowaBar"]
+        return c
+    }(), delegate: LocalTrustDelegate(), delegateQueue: nil)
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, Self.isPrivate(space.host),
+           let trust = space.serverTrust {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    /// 10/8, 172.16/12, 192.168/16, 127/8, 169.254/16, IPv6 local, .local / .lan / .home.arpa / single-label names.
+    static func isPrivate(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if h == "localhost" || !h.contains(".") && !h.contains(":") { return true }
+        for suffix in [".local", ".lan", ".home.arpa", ".internal", ".localhost"] where h.hasSuffix(suffix) { return true }
+        if h.contains(":") { return h == "::1" || h.hasPrefix("fe80") || h.hasPrefix("fc") || h.hasPrefix("fd") }
+        let o = h.split(separator: ".").compactMap { Int($0) }
+        guard o.count == 4 else { return false }
+        return o[0] == 10 || o[0] == 127 || (o[0] == 172 && (16...31).contains(o[1]))
+            || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)
+    }
+}
+
+/// Favicons, fetched from the site itself (no third-party icon service). Keyed by origin
+/// (scheme, host and port), so services on different ports of one machine get their own icon.
+/// Reads the page's <link rel="icon"> tags first, then tries the usual paths; kept in memory and
+/// in ~/Library/Caches/PowaBar/Favicons.
 @MainActor
 final class FaviconCache {
     static let shared = FaviconCache()
@@ -29,27 +65,87 @@ final class FaviconCache {
     private var failed: Set<String> = []
     private var tasks: [String: Task<NSImage?, Never>] = [:]
 
-    func cached(_ host: String) -> NSImage? { images[host] }
+    private static let diskDir: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let d = base.appendingPathComponent("PowaBar/Favicons", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
 
-    func load(_ host: String) async -> NSImage? {
-        if let i = images[host] { return i }
-        if failed.contains(host) || host.isEmpty { return nil }
-        if let t = tasks[host] { return await t.value }
-        let t = Task { () -> NSImage? in
-            for path in ["https://\(host)/favicon.ico", "https://\(host)/apple-touch-icon.png", "https://\(host)/favicon.png"] {
-                guard let u = URL(string: path),
-                      let (d, r) = try? await URLSession.shared.data(from: u),
-                      (r as? HTTPURLResponse)?.statusCode == 200,
-                      let img = NSImage(data: d), img.isValid else { continue }
-                return img
-            }
-            return nil
-        }
-        tasks[host] = t
+    /// "https://host:port" for web pages, "" otherwise.
+    nonisolated static func key(_ url: String?) -> String {
+        guard let s = url, let c = URLComponents(string: s), let scheme = c.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = c.host, !host.isEmpty else { return "" }
+        return "\(scheme)://\(host.lowercased())" + (c.port.map { ":\($0)" } ?? "")
+    }
+
+    private static func diskURL(_ key: String) -> URL {
+        let name = key.replacingOccurrences(of: "[^A-Za-z0-9.-]", with: "_", options: .regularExpression)
+        return diskDir.appendingPathComponent(name + ".png")
+    }
+
+    func cached(_ key: String) -> NSImage? {
+        if let i = images[key] { return i }
+        guard !key.isEmpty, let i = NSImage(contentsOf: Self.diskURL(key)), i.isValid else { return nil }
+        images[key] = i
+        return i
+    }
+
+    func load(_ key: String) async -> NSImage? {
+        if let i = cached(key) { return i }
+        if failed.contains(key) || key.isEmpty { return nil }
+        if let t = tasks[key] { return await t.value }
+        let t = Task { await Self.fetch(origin: key) }
+        tasks[key] = t
         let img = await t.value
-        tasks[host] = nil
-        if let img { images[host] = img } else { failed.insert(host) }
+        tasks[key] = nil
+        if let img {
+            images[key] = img
+            if let tiff = img.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: Self.diskURL(key))
+            }
+        } else {
+            failed.insert(key)
+        }
         return img
+    }
+
+    nonisolated private static func fetch(origin: String) async -> NSImage? {
+        guard let base = URL(string: origin + "/") else { return nil }
+        var candidates = await linkedIcons(base)
+        for path in ["/favicon.ico", "/apple-touch-icon.png", "/favicon.png"] {
+            if let u = URL(string: path, relativeTo: base)?.absoluteURL, !candidates.contains(u) { candidates.append(u) }
+        }
+        for u in candidates {
+            guard let (d, r) = try? await LocalTrustDelegate.session.data(from: u),
+                  (r as? HTTPURLResponse)?.statusCode == 200,
+                  let img = NSImage(data: d), img.isValid, img.size.width >= 8 else { continue }
+            return img
+        }
+        return nil
+    }
+
+    /// Icons declared by the home page, best first: apple-touch-icon, then the largest "icon".
+    nonisolated private static func linkedIcons(_ page: URL) async -> [URL] {
+        guard let (data, response) = try? await LocalTrustDelegate.session.data(from: page) else { return [] }
+        let finalURL = response.url ?? page
+        let html = String(decoding: data.prefix(300_000), as: UTF8.self)
+        var found: [(score: Int, url: URL)] = []
+        let tags = html.matches(of: try! Regex("<link\\b[^>]*>").ignoresCase())
+        for m in tags {
+            let tag = String(html[m.range])
+            func attr(_ name: String) -> String? {
+                guard let r = tag.firstMatch(of: try! Regex("\\b\(name)\\s*=\\s*[\"']([^\"']*)[\"']").ignoresCase()) else { return nil }
+                return r.output[1].substring.map(String.init)
+            }
+            guard let rel = attr("rel")?.lowercased(), rel.contains("icon"), !rel.contains("mask"),
+                  let href = attr("href"), !href.lowercased().hasSuffix(".svg"),
+                  let u = URL(string: href.replacingOccurrences(of: "&amp;", with: "&"), relativeTo: finalURL)?.absoluteURL else { continue }
+            let size = attr("sizes").flatMap { $0.split(separator: "x").first.flatMap { Int($0) } } ?? 0
+            let score = (rel.contains("apple-touch") ? 1000 : 0) + min(size, 512)
+            found.append((score, u))
+        }
+        return found.sorted { $0.score > $1.score }.map(\.url)
     }
 }
 

@@ -24,6 +24,14 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>PowaBar reads your open browser tabs so it can list them, switch to them and save them.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Page titles and favicons of the user's own links, including http:// and home-lab servers. -->
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>
