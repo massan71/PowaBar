@@ -15,23 +15,22 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.2.1</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>PowaBar reads your open browser tabs so it can list them, switch to them and save them.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Page titles and favicons of the user's own links, including http:// and home-lab servers. -->
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>PowaBar reads your open browser tabs so it can list them, switch to them and save them.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>
