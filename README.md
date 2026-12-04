@@ -20,6 +20,16 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **MCP server** – `PowaBar --mcp` lets Claude Code / Claude Desktop search, add, move, open links and read or save your open tabs.
 - **Your data is a file** – `~/Library/Application Support/PowaBar/library.json`, readable and watched live: sync it with Git, Syncthing or any cloud folder.
 
+## Install
+
+```bash
+brew install --cask massan71/tap/powabar
+```
+
+Or download the zip from [Releases](https://github.com/massan71/PowaBar/releases), unzip it and move `PowaBar.app` to `/Applications`.
+PowaBar is signed with its own certificate (no Apple Developer ID) and is not notarized: the Homebrew cask removes the quarantine flag so it opens right away; a downloaded copy has to be allowed once in System Settings › Privacy & Security › Open Anyway.
+Update with `brew upgrade --cask powabar`, remove with `brew uninstall --cask powabar` (`--zap` also removes your library and settings).
+
 ## Build
 
 Requires Swift 6 (Xcode or just the Command Line Tools).
@@ -36,6 +46,8 @@ Permissions:
 - **Screen Recording** – optional, to match the browser's toolbar colour. PowaBar only reads a thin strip at the top of the browser window. Without it the sidebar uses the system material.
 
 Builds are signed with a local certificate named **PowaBar Dev** when your keychain has one, so macOS keeps these permissions across rebuilds; otherwise they are signed ad-hoc and the permissions reset every build. To create the certificate, make a self-signed code-signing certificate with that name in Keychain Access (Certificate Assistant › Create a Certificate › Code Signing).
+
+Releases: `scripts/release.sh <version> <notes.md>` builds a universal app, verifies it, tags and publishes the GitHub release, and updates the cask in [massan71/homebrew-tap](https://github.com/massan71/homebrew-tap) when that repository is checked out next to this one.
 
 ## Shortcuts
 

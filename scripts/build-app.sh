@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Builds PowaBar.app into ./build (ad-hoc signed, for local use).
+# Builds PowaBar.app into ./build.
+#
+#   scripts/build-app.sh [release|debug]
+#   UNIVERSAL=1 scripts/build-app.sh      # Apple silicon + Intel (used by release.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
-swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/PowaBar"
+ARCH_FLAGS=()
+[[ "${UNIVERSAL:-}" == "1" ]] && ARCH_FLAGS=(--arch arm64 --arch x86_64)
+swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
+BIN="$(swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)/PowaBar"
 APP="build/PowaBar.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
