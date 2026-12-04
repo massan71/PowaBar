@@ -25,6 +25,9 @@ final class Store: ObservableObject {
         return base.appendingPathComponent("PowaBar", isDirectory: true)
     }
 
+    /// No library file existed at launch (first run on this Mac): a backup may be worth offering.
+    private(set) var startedFresh = false
+
     init(watch: Bool) {
         let dir = Self.directory
         fileURL = dir.appendingPathComponent("library.json")
@@ -46,6 +49,7 @@ final class Store: ObservableObject {
         } else {
             library = .starter
             needsSave = true
+            startedFresh = true
         }
         if library.spaces.isEmpty { library.spaces = [Space(name: "Personal")]; needsSave = true }
         currentSpaceID = UserDefaults.standard.string(forKey: "currentSpaceID").flatMap(UUID.init(uuidString:))

@@ -11,6 +11,7 @@ final class AppState: ObservableObject {
     lazy var sidebar = SidebarController(state: self)
     lazy var command = CommandPanelController(state: self)
     lazy var attach = BrowserAttach(state: self)
+    lazy var backup = BackupManager(store: store)
     /// Browser the sidebar is currently glued to (attach mode).
     @Published var attachedBrowserID: String?
     /// The sidebar is currently glued to a browser window (drives the native look).
@@ -36,6 +37,7 @@ final class AppState: ObservableObject {
     func start() {
         _ = sidebar
         _ = command
+        backup.start()
         if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browsers.info(id) != nil { lastBrowserID = id }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .compactMap { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }
@@ -462,5 +464,15 @@ enum Prompt {
         alert.layout()
         alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    static func alert(_ title: String, message: String = "") {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.layout()
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        alert.runModal()
     }
 }

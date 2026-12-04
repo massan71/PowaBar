@@ -20,6 +20,7 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **Command panel (⌘⌃K)** – fuzzy search across saved links, open tabs, spaces and commands; ⇧↩ searches the web; ⌃↩ asks Claude.
 - **Ask Claude** – streaming answers from the Anthropic API with your own key (stored in the Keychain).
 - **MCP server** – `PowaBar --mcp` lets Claude Code / Claude Desktop search, add, move, open links and read or save your open tabs.
+- **iCloud backup** – bookmarks, pinned pages and settings are backed up to iCloud Drive › PowaBar › Backups a couple of minutes after a change and at least daily (each Mac keeps its newest 30). Restore from Settings › Backup; on a new Mac, PowaBar offers the latest backup at first launch. The Claude API key is never included.
 - **Your data is a file** – `~/Library/Application Support/PowaBar/library.json`, readable and watched live: sync it with Git, Syncthing or any cloud folder.
 
 ## Install
@@ -74,7 +75,7 @@ Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `crea
 ## Development
 
 - `POWABAR_DATA_DIR=/tmp/x` uses a separate library file (handy for tests).
-- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box.
+- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box; `--backup-now` / `--restore-latest` (no confirmation) exercise backups, best with `POWABAR_DATA_DIR` and `POWABAR_BACKUP_DIR` pointing at test folders.
 - Icons are drawn in code: edit `scripts/make-icons.swift`, then run `swift scripts/make-icons.swift` to regenerate `Resources/AppIcon.icns` and the menu bar icon.
 - Attach diagnostics: `log stream --info --predicate 'subsystem == "io.github.massan71.powabar"'`.
 

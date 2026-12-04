@@ -6,6 +6,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             AISettings().tabItem { Label("AI & MCP", systemImage: "sparkles") }
+            BackupSettings(backup: AppState.shared.backup).tabItem { Label("Backup", systemImage: "icloud") }
             ShortcutsSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
         }
         .frame(width: 560, height: 600)
@@ -194,5 +195,65 @@ private struct ShortcutsSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct BackupSettings: View {
+    @ObservedObject var backup: BackupManager
+    @AppStorage("backupEnabled") private var enabled = true
+
+    private static let dateFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Back up bookmarks and settings automatically", isOn: $enabled)
+                LabeledContent("Location") {
+                    HStack {
+                        Text(BackupManager.iCloudDrive != nil ? "iCloud Drive › PowaBar › Backups" : "On this Mac (iCloud Drive is off)")
+                            .foregroundStyle(.secondary)
+                        Button("Show in Finder") { backup.revealInFinder() }
+                    }
+                }
+                LabeledContent("Last backup") {
+                    HStack {
+                        Text(backup.lastBackup.map { Self.dateFormat.string(from: $0) } ?? "Never").foregroundStyle(.secondary)
+                        Button("Back Up Now") { backup.backUp(force: true) }
+                    }
+                }
+                if let err = backup.lastError {
+                    Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
+                }
+                Text("A backup is made a couple of minutes after you change your bookmarks, and at least once a day. It holds your spaces, folders, links and pinned pages, plus settings such as the search engine, browsers and AI model. Sidebar width and side stay on each Mac; the Claude API key is never included. Each Mac keeps its newest \(BackupManager.keep) backups.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Restore") {
+                if backup.entries.isEmpty {
+                    Text("No backups yet.").foregroundStyle(.secondary)
+                } else {
+                    ForEach(backup.entries) { e in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Self.dateFormat.string(from: e.date))
+                                Text("\(e.device) · \(e.summary)").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Restore…") { backup.restore(e.url) }
+                        }
+                    }
+                }
+                HStack {
+                    Button("Restore from File…") { backup.restoreFromFile() }
+                    Button("Refresh") { backup.refresh() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { backup.refresh() }
     }
 }
