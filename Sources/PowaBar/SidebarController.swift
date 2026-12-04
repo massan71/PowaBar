@@ -235,7 +235,7 @@ final class SidebarController: NSObject {
         let f = panel.frame
         if resizeAnchor == nil { resizeAnchor = Prefs.side == .left ? f.minX : f.maxX }
         let a = resizeAnchor!
-        let w = min(max(Prefs.side == .left ? x - a : a - x, 220), 560)
+        let w = min(max(Prefs.side == .left ? x - a : a - x, 220), 560).rounded()
         if isAttached { state.attach.followResize(anchor: a, width: w) }
         UserDefaults.standard.set(Double(w), forKey: "width")
     }

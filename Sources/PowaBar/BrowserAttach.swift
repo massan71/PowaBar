@@ -193,10 +193,10 @@ final class BrowserAttach {
         var side: NSRect
         if Prefs.side == .left {
             side = NSRect(x: frame.minX - w - gap, y: frame.minY, width: w, height: frame.height)
-            if side.minX < screen.frame.minX { side.origin.x = frame.minX }          // no room: overlay
+            if side.minX < screen.frame.minX - 2 { side.origin.x = frame.minX }          // no room: overlay
         } else {
             side = NSRect(x: frame.maxX + gap, y: frame.minY, width: w, height: frame.height)
-            if side.maxX > screen.frame.maxX { side.origin.x = frame.maxX - w }      // no room: overlay
+            if side.maxX > screen.frame.maxX + 2 { side.origin.x = frame.maxX - w }      // no room: overlay
         }
         state.sidebar.attach(to: side.integral)
         sampleToolbarColor(app: app, frame: frame)

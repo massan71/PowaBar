@@ -7,7 +7,8 @@ enum Prefs {
     private static var d: UserDefaults { .standard }
 
     static var side: Side { Side(rawValue: d.string(forKey: "side") ?? "left") ?? .left }
-    static var width: Double { d.object(forKey: "width") as? Double ?? 300 }
+    /// Whole points: a fractional width left the attached sidebar a hair past the screen edge.
+    static var width: Double { ((d.object(forKey: "width") as? Double) ?? 300).rounded() }
     static var attachMode: Bool { d.object(forKey: "attachMode") as? Bool ?? true }
     static var attachBrowser: String { d.string(forKey: "attachBrowser") ?? "" }
     static var matchBrowserColor: Bool { d.object(forKey: "matchBrowserColor") as? Bool ?? true }
