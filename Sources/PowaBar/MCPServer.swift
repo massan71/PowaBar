@@ -103,6 +103,13 @@ enum MCPServer {
                                 "from": str("Only tabs from this browser"),
                                 "all": ["type": "boolean", "description": "Move every tab of the 'from' browser"]],
                                required: ["to"])],
+        ["name": "list_parked", "description": "List the parked tabs (tabs PowaBar closed because they weren't used; they wait in the sidebar's Parked list), newest first.",
+         "inputSchema": schema([:])],
+        ["name": "park_tabs", "description": "Park open tabs now: close them and keep them in the Parked list. Pick tabs by address/title text.",
+         "inputSchema": schema(["match": str("Park tabs whose address or title contains this text"),
+                                "browser": str("Only tabs from this browser")], required: ["match"])],
+        ["name": "reopen_parked", "description": "Reopen parked tabs (and take them off the list), by id or by address/title text.",
+         "inputSchema": schema(["id": str("Parked tab id"), "match": str("Reopen parked tabs whose address or title contains this text")])],
         ["name": "save_open_tabs", "description": "Save every open tab (optionally of one browser) into a new folder.",
          "inputSchema": schema(["folder_name": str("Name of the folder to create"), "space": spaceArg,
                                 "browser": str("Only tabs from this browser")], required: ["folder_name"])],
@@ -287,7 +294,7 @@ enum MCPServer {
                 }
                 bid = match.bundleID
             }
-            Browsers.open(url, bundleID: bid ?? (Prefs.defaultBrowser.isEmpty ? nil : Prefs.defaultBrowser))
+            Browsers.openSync(url, bundleID: bid ?? (Prefs.defaultBrowser.isEmpty ? nil : Prefs.defaultBrowser))
             return "Opened \(url.absoluteString)."
 
         case "get_open_tabs":
@@ -317,6 +324,48 @@ enum MCPServer {
             guard !picked.isEmpty else { return "No matching tabs." }
             let moved = LiveTabsModel.moveSync(picked, to: to)
             return moved > 0 ? "Moved \(moved) tab(s) to \(Browsers.name(to))." : "Could not move the tabs (browser pages like about: or chrome:// can't move)."
+
+        case "list_parked":
+            let parked = store.library.parked
+            if parked.isEmpty { return "No parked tabs." }
+            let f = ISO8601DateFormatter()
+            return parked.map { "- \($0.displayTitle) — \($0.url) [from \(Browsers.name($0.browserID)), parked \(f.string(from: $0.parkedAt))] id: \($0.id.uuidString)" }
+                .joined(separator: "\n")
+
+        case "park_tabs":
+            let match = try need("match")
+            let b = arg("browser")
+            let picked = LiveTabsModel.fetchAll().0.filter { t in
+                LiveTabsModel.isMovable(t)
+                    && (t.url.localizedCaseInsensitiveContains(match) || t.title.localizedCaseInsensitiveContains(match))
+                    && (b.map { Browsers.name(t.browserID).localizedCaseInsensitiveContains($0) } ?? true)
+            }
+            guard !picked.isEmpty else { return "No matching tabs." }
+            store.update { lib in
+                for t in picked.reversed() {
+                    lib.parked.removeAll { $0.url == t.url }
+                    lib.parked.insert(ParkedTab(title: t.title, url: t.url, browserID: t.browserID), at: 0)
+                }
+            }
+            LiveTabsModel.closeSync(picked)
+            return "Parked \(picked.count) tab(s)."
+
+        case "reopen_parked":
+            let id = arg("id").flatMap(UUID.init(uuidString:))
+            let match = arg("match")
+            guard id != nil || match != nil else { throw ToolError(message: "Give 'id' or 'match'.") }
+            let picked = store.library.parked.filter { p in
+                p.id == id || (match.map { p.url.localizedCaseInsensitiveContains($0) || p.title.localizedCaseInsensitiveContains($0) } ?? false)
+            }
+            guard !picked.isEmpty else { return "No parked tab matches." }
+            for p in picked.reversed() {
+                guard let url = URL(string: p.url) else { continue }
+                let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: p.browserID) != nil
+                Browsers.openSync(url, bundleID: installed ? p.browserID : nil)
+            }
+            let ids = Set(picked.map(\.id))
+            store.update { $0.parked.removeAll { ids.contains($0.id) } }
+            return "Reopened \(picked.count) tab(s)."
 
         case "save_open_tabs":
             let folderName = try need("folder_name")

@@ -83,6 +83,19 @@ enum Browsers {
         }
     }
 
+    /// Blocking variant for the MCP server, which has no run loop to finish an asynchronous open.
+    static func openSync(_ url: URL, bundleID: String?) {
+        guard let bundleID, !bundleID.isEmpty,
+              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            NSWorkspace.shared.open(url); return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        let sem = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: cfg) { _, _ in sem.signal() }
+        _ = sem.wait(timeout: .now() + 15)
+    }
+
     /// Turns "example.com/x" into "https://example.com/x"; nil when it does not look like a URL.
     static func normalizedURL(_ raw: String) -> URL? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)

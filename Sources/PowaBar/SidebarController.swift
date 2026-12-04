@@ -70,7 +70,8 @@ final class SidebarController: NSObject {
         // Clicks in other apps close the sidebar.
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, self.isVisible, !self.isAttached, Prefs.hideOnOutsideClick else { return }
-            if !self.panel.frame.contains(NSEvent.mouseLocation) { self.hide() }
+            let pt = NSEvent.mouseLocation
+            if !self.panel.frame.contains(pt) && !(self.state.preview.frame?.contains(pt) ?? false) { self.hide() }
         }
 
         NotificationCenter.default.addObserver(self, selector: #selector(relayout),
@@ -178,6 +179,7 @@ final class SidebarController: NSObject {
     }
 
     func hide() {
+        state.preview.hide()
         guard isVisible else { return }
         isVisible = false
         isAttached = false

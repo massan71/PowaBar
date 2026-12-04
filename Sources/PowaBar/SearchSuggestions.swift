@@ -7,6 +7,7 @@ struct Suggestion: Identifiable, Equatable {
         case pinned(Node)
         case link(Node)
         case tab(LiveTab)
+        case parked(ParkedTab)
         case web(String)
     }
     let kind: Kind
@@ -16,6 +17,7 @@ struct Suggestion: Identifiable, Equatable {
         case .pinned(let n): return "pin." + n.id.uuidString
         case .link(let n): return "link." + n.id.uuidString
         case .tab(let t): return "tab." + t.id
+        case .parked(let p): return "parked." + p.id.uuidString
         case .web(let s): return "web." + s
         }
     }
@@ -23,6 +25,7 @@ struct Suggestion: Identifiable, Equatable {
         switch kind {
         case .pinned(let n), .link(let n): return n.name
         case .tab(let t): return t.displayTitle
+        case .parked(let p): return p.displayTitle
         case .web(let s): return s
         }
     }
@@ -30,6 +33,7 @@ struct Suggestion: Identifiable, Equatable {
         switch kind {
         case .pinned(let n), .link(let n): return n.url
         case .tab(let t): return t.url
+        case .parked(let p): return p.url
         case .web: return nil
         }
     }
@@ -38,6 +42,7 @@ struct Suggestion: Identifiable, Equatable {
         case .pinned: return "Pinned"
         case .link: return "Saved"
         case .tab: return "Tab"
+        case .parked: return "Parked"
         case .web: return nil
         }
     }
@@ -110,6 +115,7 @@ final class SuggestModel: ObservableObject {
         for t in state.tabs.tabs where attached == nil || t.browserID == attached {
             consider(Suggestion(kind: .tab(t)), t.displayTitle, bonus: 60)
         }
+        for p in state.store.library.parked { consider(Suggestion(kind: .parked(p)), p.displayTitle, bonus: 20) }
         for space in state.store.library.spaces {
             for (n, _) in space.items.flattenedLinks() { consider(Suggestion(kind: .link(n)), n.name, bonus: 0) }
         }

@@ -51,6 +51,7 @@ struct SidebarView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         if liveTabsOn { liveTabsSection }
+                        ParkedSection()
                         spaceSection
                     }
                     .padding(.horizontal, 8)
@@ -353,6 +354,7 @@ struct SpaceMenu: View {
                 Button { state.updateSpace(space.id) { $0.symbol = sym } } label: { Label(sym, systemImage: sym) }
             }
         }
+        Button(space.rules == nil ? "Switch Automatically…" : "✓ Switch Automatically…") { state.editSpaceRules(space.id) }
         Menu("Open Links In") {
             Button(space.browserBundleID == nil ? "✓ Default Browser" : "Default Browser") {
                 state.updateSpace(space.id) { $0.browserBundleID = nil }
@@ -409,6 +411,7 @@ struct LiveTabRow: View {
         .contextMenu {
             Button("Switch to Tab") { tabs.activate(tab) }
             if !state.isPinned(tab.url) { Button("Pin to Top") { state.pin(tab: tab) } }
+            Button("Park Tab") { state.parking.park([tab]) }.disabled(!LiveTabsModel.isMovable(tab))
             Menu("Move to") {
                 ForEach(Browsers.installed.filter { $0.bundleID != tab.browserID }) { b in
                     Button(b.name) { MoveTabs.run([tab], to: b.bundleID, tabs: tabs) }
@@ -713,8 +716,8 @@ struct PinnedTile: View {
                 .strokeBorder(dropTarget ? Color.accentColor : active ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
         )
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { hover = $0 }
-        .onTapGesture { state.openPinned(node) }
+        .onHover { hover = $0; state.preview.hover(node, inside: $0) }
+        .onTapGesture { state.preview.hide(); state.openPinned(node) }
         .help("\(node.name)\n\(node.url ?? "")")
         .draggable(DragID.pin(node.id))
         .dropDestination(for: String.self) { items, _ in
@@ -851,6 +854,7 @@ struct WebSearchField: View {
         switch item.kind {
         case .pinned(let n): state.openPinned(n)
         case .tab(let t): state.tabs.activate(t)
+        case .parked(let p): state.parking.reopen(p)
         case .link(let n):
             if let s = n.url, let u = URL(string: s) { state.open(u, browser: state.attachedBrowserID) }
         case .web(let phrase):

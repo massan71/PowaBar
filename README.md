@@ -14,10 +14,13 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **Or on the screen edge** – the classic mode (Settings › General): appears when the pointer touches the edge or with ⌘⇧Space.
 - **Pinned pages** – tiles at the top of the sidebar, four per row and the same in every space, like Arc's favourites. Click switches to the page's tab when it is open (or opens it); drag tiles to reorder, drop links or tabs to pin, ⌘⌃P pins the page in front.
 - **Live pinned tiles** – each pinned service is checked every minute: a green or red dot shows whether services on your local network (Home Assistant, Proxmox, NAS, router…) are up, and public sites get a red dot when they stop answering. Unread counts from the tab title ("Inbox (3)", "(5) Home") show as a badge.
+- **Peek at a pinned page** – rest the pointer on a tile and the live page appears beside the sidebar (a Home Assistant dashboard, the weather, a printer…) without switching browser; move the pointer into it to scroll or sign in, or click Open. Can be turned off in Settings › Spaces & Tabs.
 - **Web search box** – under the pinned pages: type and press ↩ to search the web (search engine in Settings) or open an address, in the browser the sidebar is attached to. While you type it suggests your pinned pages, open tabs and saved links, then the search engine's suggestions (Google, Bing, DuckDuckGo or Brave; can be turned off); ↑↓ pick one.
 - **Spaces** – each with its own color, icon and (optionally) its own browser. Drag the space buttons at the bottom to reorder them (or right-click › Move Left / Move Right).
+- **Spaces that switch by themselves** – right-click a space › Switch Automatically… and pick the network you're on, a display being connected, days and hours: Home on your home Wi-Fi, Work on weekdays 9–18 or when the office monitor is plugged in. When several fit, the one with more conditions wins; picking a space by hand sticks until the situation changes. Networks are recognised by their router, so it works on Wi-Fi and Ethernet with no extra permission.
 - **Folders and links** – drag to reorder into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
 - **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save. **Move tabs between browsers**: drag a tab onto another browser's name, or right-click › Move to (a whole browser: right-click its name › Move All Tabs to). When the sidebar is attached, the stack button next to "Open tabs" shows every browser's tabs.
+- **Tab Parking** – turn it on in Settings › Spaces & Tabs: tabs you haven't looked at for a while (12 hours to 2 weeks), in every browser, close by themselves and wait in the sidebar's **Parked** list, where a click reopens them in the browser they came from; save or pin them from the right-click menu, or find them from the search box. They're forgotten after a week, a month or three. Pinned pages, the tab in front of each window and sites you list are never parked; right-click a tab › Park Tab to park one now.
 - **Command panel (⌘⌃K)** – fuzzy search across saved links, open tabs, spaces and commands; ⇧↩ searches the web; ⌃↩ asks Claude.
 - **Ask Claude** – streaming answers from the Anthropic API with your own key (stored in the Keychain).
 - **MCP server** – `PowaBar --mcp` lets Claude Code / Claude Desktop search, add, move, open links and read or save your open tabs.
@@ -70,17 +73,18 @@ Releases: `scripts/release.sh <version> <notes.md>` builds a universal app, veri
 claude mcp add -s user powabar -- /Applications/PowaBar.app/Contents/MacOS/PowaBar --mcp
 ```
 
-Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `create_space`,
-`move_item`, `rename_item`, `delete_item`, `open_url`, `get_open_tabs`, `save_open_tabs`.
+Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `create_space`, `move_space`,
+`move_item`, `rename_item`, `delete_item`, `list_pinned`, `pin_url`, `unpin`, `open_url`, `get_open_tabs`,
+`move_tabs`, `save_open_tabs`, `list_parked`, `park_tabs`, `reopen_parked`.
 
 ## Development
 
 - `POWABAR_DATA_DIR=/tmp/x` uses a separate library file (handy for tests).
-- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box; `--backup-now` / `--restore-latest` (no confirmation) exercise backups, best with `POWABAR_DATA_DIR` and `POWABAR_BACKUP_DIR` pointing at test folders.
+- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box; `--backup-now` / `--restore-latest` (no confirmation) exercise backups, best with `POWABAR_DATA_DIR` and `POWABAR_BACKUP_DIR` pointing at test folders; `--peek` previews the first pinned page; `--park-dry-run` logs the tabs Tab Parking would close instead of closing them.
 - Icons are drawn in code: edit `scripts/make-icons.swift`, then run `swift scripts/make-icons.swift` to regenerate `Resources/AppIcon.icns` and the menu bar icon.
 - Attach diagnostics: `log stream --info --predicate 'subsystem == "io.github.massan71.powabar"'`.
 
 ## Roadmap
 
-Custom shortcuts · Firefox/Zen tabs · pinned items · smart folders and tags · archived tabs ·
+Custom shortcuts · Firefox/Zen tabs · smart folders and tags ·
 undo/trash · import from Arc and browser bookmarks · localization.

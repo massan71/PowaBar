@@ -85,7 +85,7 @@ final class LiveTabsModel: ObservableObject {
         }
     }
 
-    private func closeAll(_ list: [LiveTab]) {
+    func closeAll(_ list: [LiveTab]) {
         let ids = Set(list.map(\.id))
         tabs.removeAll { ids.contains($0.id) }
         AppleScript.queue.async {

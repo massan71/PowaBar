@@ -5,6 +5,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            SpacesTabsSettings().tabItem { Label("Spaces & Tabs", systemImage: "square.stack.3d.up") }
             AISettings().tabItem { Label("AI & MCP", systemImage: "sparkles") }
             BackupSettings(backup: AppState.shared.backup).tabItem { Label("Backup", systemImage: "icloud") }
             ShortcutsSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
@@ -34,7 +35,7 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("Browser window") {
+            Section(header: SectionLabel("Browser window", "macwindow")) {
                 Toggle("Attach to the browser window, like Arc", isOn: $attachMode)
                 if attachMode {
                     Picker("Attach to", selection: $attachBrowser) {
@@ -65,7 +66,7 @@ private struct GeneralSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Sidebar") {
+            Section(header: SectionLabel("Sidebar", "sidebar.left")) {
                 Picker("Side", selection: $side) {
                     Text("Left").tag("left")
                     Text("Right").tag("right")
@@ -85,7 +86,7 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Hide when clicking in another app", isOn: $hideOnOutsideClick)
             }
-            Section("Browsers") {
+            Section(header: SectionLabel("Browsers", "globe")) {
                 Picker("Open links in", selection: $defaultBrowser) {
                     Text("System default").tag("")
                     ForEach(Browsers.installed) { b in Text(b.name).tag(b.bundleID) }
@@ -98,7 +99,7 @@ private struct GeneralSettings: View {
                 Text("The search box under the pinned pages suggests your own pages first. With this on, what you type there is also sent to the search engine (Google, Bing, DuckDuckGo or Brave, matching the search URL; Google otherwise) to get suggestions.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("System") {
+            Section(header: SectionLabel("System", "gearshape.2")) {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
                         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
@@ -129,7 +130,7 @@ private struct AISettings: View {
 
     var body: some View {
         Form {
-            Section("Ask Claude (command panel, ⌃↩)") {
+            Section(header: SectionLabel("Ask Claude (command panel, ⌃↩)", "sparkles")) {
                 if hasKey {
                     LabeledContent("API key") {
                         Text("Saved in Keychain").foregroundStyle(.secondary)
@@ -153,7 +154,7 @@ private struct AISettings: View {
                 Text("Questions go straight from this Mac to the Anthropic API with your key. Nothing else is sent.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("MCP server (let Claude manage your sidebar)") {
+            Section(header: SectionLabel("MCP server (let Claude manage your sidebar)", "server.rack")) {
                 Text("PowaBar includes an MCP server, so Claude Code, Claude Desktop or any MCP client can search, add, organize and open your links and read your open tabs.")
                     .font(.callout)
                 Text(mcpCommand)
@@ -178,18 +179,18 @@ private struct AISettings: View {
 private struct ShortcutsSettings: View {
     var body: some View {
         Form {
-            Section("Global shortcuts") {
+            Section(header: SectionLabel("Global shortcuts", "keyboard")) {
                 ForEach(Shortcuts.all, id: \.keys) { s in
                     LabeledContent(s.action) { Text(s.keys).font(.system(.body, design: .monospaced)) }
                 }
             }
-            Section("Command panel") {
+            Section(header: SectionLabel("Command panel", "command")) {
                 LabeledContent("Open selected") { Text("↩") }
                 LabeledContent("Search the web") { Text("⇧↩") }
                 LabeledContent("Ask Claude") { Text("⌃↩") }
                 LabeledContent("Back / close") { Text("esc") }
             }
-            Section("Sidebar") {
+            Section(header: SectionLabel("Sidebar", "sidebar.left")) {
                 LabeledContent("Move items") { Text("Drag onto a folder or a space") }
                 LabeledContent("Save a tab or link") { Text("Drag it into the sidebar") }
             }
@@ -211,7 +212,7 @@ private struct BackupSettings: View {
 
     var body: some View {
         Form {
-            Section {
+            Section(header: SectionLabel("iCloud backup", "icloud")) {
                 Toggle("Back up bookmarks and settings automatically", isOn: $enabled)
                 LabeledContent("Location") {
                     HStack {
@@ -232,7 +233,7 @@ private struct BackupSettings: View {
                 Text("A backup is made a couple of minutes after you change your bookmarks, and at least once a day. It holds your spaces, folders, links and pinned pages, plus settings such as the search engine, browsers and AI model. Sidebar width and side stay on each Mac; the Claude API key is never included. Each Mac keeps its newest \(BackupManager.keep) backups.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Restore") {
+            Section(header: SectionLabel("Restore", "clock.arrow.circlepath")) {
                 if backup.entries.isEmpty {
                     Text("No backups yet.").foregroundStyle(.secondary)
                 } else {
@@ -255,5 +256,110 @@ private struct BackupSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { backup.refresh() }
+    }
+}
+
+/// Section title with an icon.
+struct SectionLabel: View {
+    let title: String
+    let symbol: String
+    init(_ title: String, _ symbol: String) { self.title = title; self.symbol = symbol }
+    var body: some View {
+        Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(Color.accentColor) }
+    }
+}
+
+private struct SpacesTabsSettings: View {
+    @EnvironmentObject var state: AppState
+    @AppStorage("contextSpaces") private var contextSpaces = true
+    @AppStorage("parking") private var parking = false
+    @AppStorage("parkAfterHours") private var parkAfterHours = 72.0
+    @AppStorage("parkKeepDays") private var parkKeepDays = 30.0
+    @AppStorage("parkNotify") private var parkNotify = true
+    @AppStorage("parkExclude") private var parkExclude = ""
+    @AppStorage("pinPreview") private var pinPreview = true
+    @AppStorage("liveTabs") private var liveTabs = true
+    @Local private var parkedNow: Int?
+
+    var body: some View {
+        let spaces = state.store.library.spaces
+        Form {
+            Section(header: SectionLabel("Automatic spaces", "location.circle")) {
+                Toggle("Switch space by itself (network, display, time)", isOn: $contextSpaces)
+                ForEach(spaces) { sp in
+                    LabeledContent {
+                        Button(sp.rules == nil ? "Set Up…" : "Edit…") { state.editSpaceRules(sp.id) }
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(sp.name)
+                                Text(Self.summary(sp.rules)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: sp.symbol).foregroundStyle(Color(hex: sp.colorHex)) }
+                    }
+                }
+                Text("For example Home on your home network, Work on weekdays from 9 to 6 or when the office display is connected. Picking a space by hand still works: PowaBar switches again only when the situation changes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section(header: SectionLabel("Tab Parking", "parkingsign.circle")) {
+                Toggle("Park tabs I'm not using", isOn: $parking)
+                    .onChange(of: parking) { _, on in if on { TabParking.enabledSince = Date() } }
+                if parking {
+                    if !liveTabs {
+                        Label("Needs “Show open tabs” in General.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange).font(.caption)
+                    }
+                    Picker("Park after", selection: $parkAfterHours) {
+                        Text("12 hours").tag(12.0)
+                        Text("1 day").tag(24.0)
+                        Text("3 days").tag(72.0)
+                        Text("1 week").tag(168.0)
+                        Text("2 weeks").tag(336.0)
+                    }
+                    Picker("Keep parked tabs for", selection: $parkKeepDays) {
+                        Text("1 week").tag(7.0)
+                        Text("1 month").tag(30.0)
+                        Text("3 months").tag(90.0)
+                    }
+                    Toggle("Tell me when tabs are parked", isOn: $parkNotify)
+                    LabeledContent("Never park") {
+                        TextField("", text: $parkExclude, prompt: Text("mail.google.com, youtube.com"))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    LabeledContent("Parked now") {
+                        HStack {
+                            Text("\(state.store.library.parked.count) tabs").foregroundStyle(.secondary)
+                            Button("Park Now") { state.parking.parkNow { parkedNow = $0 } }
+                            Button("Empty List") { state.parking.clear() }.disabled(state.store.library.parked.isEmpty)
+                        }
+                    }
+                    if let n = parkedNow { Text(n == 0 ? "No tabs to park yet." : "Parked \(n) tabs.").font(.caption).foregroundStyle(.secondary) }
+                }
+                Text("Tabs you haven't looked at for a while close by themselves, in every browser, and wait in the sidebar's Parked list: click one to reopen it, or save or pin it. Pinned pages, the tab in front of each window and sites you exclude are never parked. Time counts from when you turn this on.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section(header: SectionLabel("Pinned pages", "pin")) {
+                Toggle("Preview a pinned page when the pointer rests on it", isOn: $pinPreview)
+                    .onChange(of: pinPreview) { _, on in if !on { state.preview.hide() } }
+                Text("The live page appears beside the sidebar; move the pointer into it to scroll or sign in. Click Open to go to it in the browser.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    static func summary(_ r: SpaceRules?) -> String {
+        guard let r, !r.isEmpty else { return "Only by hand" }
+        var parts: [String] = []
+        if !r.networks.isEmpty { parts.append(r.networks.map(\.name).joined(separator: " or ")) }
+        if !r.displays.isEmpty { parts.append(r.displays.joined(separator: " or ")) }
+        if !r.days.isEmpty {
+            let names = DateFormatter().shortStandaloneWeekdaySymbols ?? []
+            parts.append(r.days.compactMap { names.indices.contains($0 - 1) ? names[$0 - 1] : nil }.joined(separator: " "))
+        }
+        if let f = r.fromMinute, let t = r.toMinute {
+            parts.append(String(format: "%02d:%02d–%02d:%02d", f / 60, f % 60, t / 60, t % 60))
+        }
+        return parts.joined(separator: " · ")
     }
 }

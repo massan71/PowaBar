@@ -16,6 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setUpStatusItem()
         // Handy during development: open a panel right away.
         if CommandLine.arguments.contains("--show-sidebar") { state.sidebar.show(viaMouse: false) }
+        // Dev: preview the first pinned page (the pointer can't be scripted).
+        if CommandLine.arguments.contains("--peek"), let first = state.store.library.pinned.first {
+            state.sidebar.show(viaMouse: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { state.preview.peek(first) }
+        }
         // Menu-bar-only apps are easy to lose: say hello on a normal launch.
         if !CommandLine.arguments.contains("--show-command") {
             if Prefs.attachMode {

@@ -21,6 +21,21 @@ enum Prefs {
     static var defaultBrowser: String { d.string(forKey: "defaultBrowser") ?? "" }
     /// Suggestions from the search engine while typing in the sidebar's search box.
     static var searchSuggestions: Bool { d.object(forKey: "searchSuggestions") as? Bool ?? true }
+    /// Spaces switch by themselves when their conditions (network, display, time) hold.
+    static var contextSpaces: Bool { d.object(forKey: "contextSpaces") as? Bool ?? true }
+    /// Tab Parking: tabs not used for `parkAfterHours` are closed and kept in the sidebar's Parked list.
+    static var parking: Bool { d.object(forKey: "parking") as? Bool ?? false }
+    static var parkAfterHours: Double { d.object(forKey: "parkAfterHours") as? Double ?? 72 }
+    /// Parked tabs are forgotten after this many days.
+    static var parkKeepDays: Double { d.object(forKey: "parkKeepDays") as? Double ?? 30 }
+    static var parkNotify: Bool { d.object(forKey: "parkNotify") as? Bool ?? true }
+    /// Sites never parked: hosts separated by commas or spaces ("mail.google.com, youtube.com").
+    static var parkExclude: [String] {
+        (d.string(forKey: "parkExclude") ?? "").lowercased()
+            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\n" }).map(String.init)
+    }
+    /// A live preview of a pinned page when the pointer rests on its tile.
+    static var pinPreview: Bool { d.object(forKey: "pinPreview") as? Bool ?? true }
     static var searchURL: String { d.string(forKey: "searchURL") ?? "https://www.google.com/search?q=%s" }
     static var aiModel: String { d.string(forKey: "aiModel") ?? "claude-opus-5-5" }
     static var aiShareCurrentPage: Bool { d.object(forKey: "aiShareCurrentPage") as? Bool ?? true }

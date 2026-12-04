@@ -13,6 +13,9 @@ final class AppState: ObservableObject {
     lazy var attach = BrowserAttach(state: self)
     lazy var backup = BackupManager(store: store)
     lazy var pinStatus = PinStatus(store: store)
+    lazy var context = ContextSpaces(store: store)
+    lazy var parking = TabParking(state: self)
+    lazy var preview = PinPreview(state: self)
     /// Browser the sidebar is currently glued to (attach mode).
     @Published var attachedBrowserID: String?
     /// The sidebar is currently glued to a browser window (drives the native look).
@@ -33,6 +36,7 @@ final class AppState: ObservableObject {
     /// The last browser that was frontmost, so "save current page" works even after PowaBar took focus.
     private(set) var lastBrowserID: String?
     private var settingsWindow: NSWindow?
+    private var rulesWindows: [UUID: NSWindow] = [:]
     private var bag: Set<AnyCancellable> = []
 
     func start() {
@@ -40,6 +44,8 @@ final class AppState: ObservableObject {
         _ = command
         backup.start()
         pinStatus.start()
+        context.start()
+        parking.start()
         if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browsers.info(id) != nil { lastBrowserID = id }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .compactMap { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }
@@ -440,6 +446,27 @@ final class AppState: ObservableObject {
         sidebar.hide()
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The "Switch Automatically…" window of a space.
+    func editSpaceRules(_ id: UUID) {
+        later {
+            guard let sp = self.store.library.spaces.first(where: { $0.id == id }) else { return }
+            let w = self.rulesWindows[id] ?? {
+                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
+                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                w.contentView = NSHostingView(rootView: SpaceRulesView(context: self.context, spaceID: id)
+                    .environmentObject(self).environmentObject(self.store))
+                w.isReleasedWhenClosed = false
+                w.center()
+                self.rulesWindows[id] = w
+                return w
+            }()
+            w.title = "\(sp.name) — Switch Automatically"
+            self.sidebar.hide()
+            NSApp.activate()
+            w.makeKeyAndOrderFront(nil)
+        }
     }
 
     /// Runs UI work (alerts) after the current event/menu finishes.

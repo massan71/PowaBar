@@ -54,6 +54,8 @@ struct Space: Codable, Identifiable, Hashable {
     /// Bundle id of the browser links in this space open in. nil = app default.
     var browserBundleID: String?
     var items: [Node]
+    /// When PowaBar switches to this space by itself (network, display, time). nil = never.
+    var rules: SpaceRules?
 
     init(id: UUID = UUID(), name: String, symbol: String = "circle.grid.2x2", colorHex: String = "#7C5CFF",
          browserBundleID: String? = nil, items: [Node] = []) {
@@ -65,7 +67,7 @@ struct Space: Codable, Identifiable, Hashable {
         self.items = items
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, symbol, colorHex, browserBundleID, items }
+    enum CodingKeys: String, CodingKey { case id, name, symbol, colorHex, browserBundleID, items, rules }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +77,85 @@ struct Space: Codable, Identifiable, Hashable {
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#7C5CFF"
         browserBundleID = try c.decodeIfPresent(String.self, forKey: .browserBundleID)
         items = try c.decodeIfPresent([Node].self, forKey: .items) ?? []
+        rules = try? c.decodeIfPresent(SpaceRules.self, forKey: .rules)
+        if rules?.isEmpty == true { rules = nil }
+    }
+}
+
+/// A network the user named, recognised by its router (the gateway's hardware address).
+struct KnownNetwork: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+}
+
+/// Conditions for switching to a space by itself. Every condition that is set must hold.
+struct SpaceRules: Codable, Hashable {
+    /// Any of these networks.
+    var networks: [KnownNetwork] = []
+    /// Any of these displays connected (by name).
+    var displays: [String] = []
+    /// Weekdays, Calendar numbering: 1 = Sunday … 7 = Saturday. Empty = every day.
+    var days: [Int] = []
+    /// Minutes after midnight. Both nil = all day; from > to spans midnight.
+    var fromMinute: Int?
+    var toMinute: Int?
+
+    init() {}
+
+    var hasTime: Bool { fromMinute != nil && toMinute != nil }
+    var isEmpty: Bool { networks.isEmpty && displays.isEmpty && days.isEmpty && !hasTime }
+    /// More conditions = more specific; the most specific matching space wins.
+    var specificity: Int { [!networks.isEmpty, !displays.isEmpty, !days.isEmpty, hasTime].filter { $0 }.count }
+
+    func matches(network: String?, displays connected: [String], date: Date, calendar: Calendar = .current) -> Bool {
+        if !networks.isEmpty && !networks.contains(where: { $0.id == network }) { return false }
+        if !displays.isEmpty && !displays.contains(where: connected.contains) { return false }
+        if !days.isEmpty && !days.contains(calendar.component(.weekday, from: date)) { return false }
+        if let f = fromMinute, let t = toMinute {
+            let c = calendar.dateComponents([.hour, .minute], from: date)
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            let inside = f <= t ? (m >= f && m < t) : (m >= f || m < t)
+            if !inside { return false }
+        }
+        return true
+    }
+
+    enum CodingKeys: String, CodingKey { case networks, displays, days, fromMinute, toMinute }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        networks = try c.decodeIfPresent([KnownNetwork].self, forKey: .networks) ?? []
+        displays = try c.decodeIfPresent([String].self, forKey: .displays) ?? []
+        days = (try c.decodeIfPresent([Int].self, forKey: .days) ?? []).filter { (1...7).contains($0) }
+        fromMinute = try c.decodeIfPresent(Int.self, forKey: .fromMinute)
+        toMinute = try c.decodeIfPresent(Int.self, forKey: .toMinute)
+    }
+}
+
+/// A tab PowaBar closed because it wasn't used for a while; it can be reopened until it expires.
+struct ParkedTab: Codable, Hashable, Identifiable {
+    var id: UUID
+    var title: String
+    var url: String
+    /// Browser it was open in.
+    var browserID: String
+    var parkedAt: Date
+
+    init(id: UUID = UUID(), title: String, url: String, browserID: String, parkedAt: Date = Date()) {
+        self.id = id; self.title = title; self.url = url; self.browserID = browserID; self.parkedAt = parkedAt
+    }
+
+    var displayTitle: String { title.isEmpty ? url : title }
+
+    enum CodingKeys: String, CodingKey { case id, title, url, browserID, parkedAt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        url = try c.decode(String.self, forKey: .url)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? url
+        browserID = try c.decodeIfPresent(String.self, forKey: .browserID) ?? ""
+        parkedAt = try c.decodeIfPresent(Date.self, forKey: .parkedAt) ?? Date()
     }
 }
 
@@ -83,16 +164,19 @@ struct Library: Codable {
     /// Pinned pages shown as tiles at the top of the sidebar, shared by every space (like Arc's favourites).
     var pinned: [Node] = []
     var spaces: [Space]
+    /// Tabs closed for not being used (Tab Parking), newest first.
+    var parked: [ParkedTab] = []
 
     init(spaces: [Space], pinned: [Node] = []) { self.spaces = spaces; self.pinned = pinned }
 
-    enum CodingKeys: String, CodingKey { case version, pinned, spaces }
+    enum CodingKeys: String, CodingKey { case version, pinned, spaces, parked }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         pinned = (try c.decodeIfPresent([Node].self, forKey: .pinned) ?? []).filter { $0.kind == .link && $0.url != nil }
         spaces = try c.decodeIfPresent([Space].self, forKey: .spaces) ?? []
+        parked = (try? c.decodeIfPresent([ParkedTab].self, forKey: .parked)) ?? []
     }
 
     static var starter: Library {
