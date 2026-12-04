@@ -14,7 +14,7 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **Or on the screen edge** – the classic mode (Settings › General): appears when the pointer touches the edge or with ⌘⇧Space.
 - **Pinned pages** – tiles at the top of the sidebar, four per row and the same in every space, like Arc's favourites. Click switches to the page's tab when it is open (or opens it); drag tiles to reorder, drop links or tabs to pin, ⌘⌃P pins the page in front.
 - **Web search box** – under the pinned pages: type and press ↩ to search the web (search engine in Settings) or open an address, in the browser the sidebar is attached to. While you type it suggests your pinned pages, open tabs and saved links, then the search engine's suggestions (Google, Bing, DuckDuckGo or Brave; can be turned off); ↑↓ pick one.
-- **Spaces** – each with its own color, icon and (optionally) its own browser.
+- **Spaces** – each with its own color, icon and (optionally) its own browser. Drag the space buttons at the bottom to reorder them (or right-click › Move Left / Move Right).
 - **Folders and links** – drag to reorder into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
 - **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save.
 - **Command panel (⌘⌃K)** – fuzzy search across saved links, open tabs, spaces and commands; ⇧↩ searches the web; ⌃↩ asks Claude.

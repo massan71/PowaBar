@@ -74,6 +74,9 @@ enum MCPServer {
         ["name": "create_space", "description": "Create a new space.",
          "inputSchema": schema(["name": str("Space name"), "color": str("Hex color like #2BA6FF"),
                                 "symbol": str("SF Symbol name, e.g. briefcase")], required: ["name"])],
+        ["name": "move_space", "description": "Change the order of the spaces (as shown at the bottom of the sidebar).",
+         "inputSchema": schema(["space": str("Space name or id"),
+                                "position": ["type": "integer", "description": "New 1-based position"]], required: ["space", "position"])],
         ["name": "move_item", "description": "Move a link or folder to another space and/or folder.",
          "inputSchema": schema(["id": str("Item id"), "space": spaceArg, "folder": str("Target folder name or id; omit for the space root")],
                                required: ["id"])],
@@ -256,6 +259,18 @@ enum MCPServer {
             }
             guard let removed else { throw ToolError(message: "No pinned page matches.") }
             return "Unpinned “\(removed.name)”."
+
+        case "move_space":
+            let sp = try space(try need("space"), store)
+            guard let pos = (a["position"] as? Int) ?? (a["position"] as? Double).map(Int.init) else {
+                throw ToolError(message: "Missing argument: position")
+            }
+            store.update { lib in
+                guard let i = lib.spaceIndex(sp.id) else { return }
+                let moved = lib.spaces.remove(at: i)
+                lib.spaces.insert(moved, at: min(max(pos - 1, 0), lib.spaces.count))
+            }
+            return "Spaces: " + store.library.spaces.map(\.name).joined(separator: ", ")
 
         case "open_url":
             guard let url = Browsers.normalizedURL(try need("url")) else { throw ToolError(message: "Not a valid URL.") }

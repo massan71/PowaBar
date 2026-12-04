@@ -94,6 +94,26 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Puts a space before another one (nil = at the end).
+    func moveSpace(_ id: UUID, before target: UUID?) {
+        guard id != target else { return }
+        store.update { lib in
+            guard let from = lib.spaceIndex(id) else { return }
+            let sp = lib.spaces.remove(at: from)
+            if let target, let to = lib.spaceIndex(target) { lib.spaces.insert(sp, at: to) } else { lib.spaces.append(sp) }
+        }
+    }
+
+    /// Moves a space one place left (-1) or right (+1).
+    func moveSpace(_ id: UUID, by delta: Int) {
+        store.update { lib in
+            guard let i = lib.spaceIndex(id) else { return }
+            let j = i + delta
+            guard lib.spaces.indices.contains(j) else { return }
+            lib.spaces.swapAt(i, j)
+        }
+    }
+
     func updateSpace(_ id: UUID, _ f: @escaping (inout Space) -> Void) {
         store.update { lib in
             if let i = lib.spaceIndex(id) { f(&lib.spaces[i]) }
@@ -430,6 +450,12 @@ enum DragID {
     /// Pinned tiles being reordered.
     static let pinPrefix = "powabar-pin:"
     static func pin(_ id: UUID) -> String { pinPrefix + id.uuidString }
+    /// Space buttons being reordered.
+    static let spacePrefix = "powabar-space:"
+    static func space(_ id: UUID) -> String { spacePrefix + id.uuidString }
+    static func spaceID(_ s: String) -> UUID? {
+        s.hasPrefix(spacePrefix) ? UUID(uuidString: String(s.dropFirst(spacePrefix.count))) : nil
+    }
 }
 
 /// Small modal prompts. The sidebar does not auto-hide while one is open (the app is in a modal loop).

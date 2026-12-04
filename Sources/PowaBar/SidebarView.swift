@@ -156,8 +156,19 @@ struct SidebarView: View {
                         .buttonStyle(.plain)
                         .help(sp.name)
                         .contextMenu { SpaceMenu(space: sp) }
+                        .draggable(DragID.space(sp.id)) {
+                            Image(systemName: sp.symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color(hex: sp.colorHex))
+                                .frame(width: 28, height: 28)
+                        }
                         .dropDestination(for: String.self) { items, _ in
-                            state.handleDrop(items, spaceID: sp.id, folder: nil)
+                            // Another space button dropped here: put it before this one. Anything else is saved into this space.
+                            if let moved = items.compactMap(DragID.spaceID).first {
+                                withAnimation(.easeOut(duration: 0.15)) { state.moveSpace(moved, before: sp.id) }
+                                return true
+                            }
+                            return state.handleDrop(items, spaceID: sp.id, folder: nil)
                         }
                     }
                 }
@@ -341,6 +352,11 @@ struct SpaceMenu: View {
                 }
             }
         }
+        Divider()
+        let spaces = state.store.library.spaces
+        let index = spaces.firstIndex { $0.id == space.id } ?? 0
+        Button("Move Left") { state.moveSpace(space.id, by: -1) }.disabled(index == 0)
+        Button("Move Right") { state.moveSpace(space.id, by: 1) }.disabled(index >= spaces.count - 1)
         Divider()
         Button("New Space…") { state.promptNewSpace() }
         Button("Delete Space…", role: .destructive) { state.deleteSpace(space.id) }
