@@ -44,6 +44,7 @@ struct SidebarView: View {
         ZStack(alignment: side == "left" ? .trailing : .leading) {
             VStack(spacing: 0) {
                 header
+                PinnedGrid()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         if liveTabsOn { liveTabsSection }
@@ -164,6 +165,7 @@ struct SidebarView: View {
                 Button("New Link…") { state.promptNewLink() }
                 Button("Paste Link from Clipboard") { state.pasteLink() }
                 Button("Save Current Browser Page  ⌘⌃S") { state.saveFrontmostPage() }
+                Button("Pin Current Browser Page  ⌘⌃P") { state.pinFrontmostPage() }
                 Button("New Folder…") { state.promptNewFolder() }
                 Divider()
                 Button("New Space…") { state.promptNewSpace() }
@@ -277,6 +279,11 @@ struct NodeMenu: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(s, forType: .string)
             }
+            if state.isPinned(s) {
+                Button("Unpin") { if let p = state.store.library.pinned.first(where: { AppState.sameURL($0.url, s) }) { state.unpin(p.id) } }
+            } else {
+                Button("Pin to Top") { state.pin(node: node) }
+            }
             Divider()
             Button("Rename…") { state.rename(node) }
             Button("Edit Address…") { state.editURL(node) }
@@ -373,6 +380,7 @@ struct LiveTabRow: View {
         .draggable(tab.url)
         .contextMenu {
             Button("Switch to Tab") { tabs.activate(tab) }
+            if !state.isPinned(tab.url) { Button("Pin to Top") { state.pin(tab: tab) } }
             Menu("Save to Space") {
                 ForEach(state.store.library.spaces) { sp in Button(sp.name) { state.saveTab(tab, spaceID: sp.id) } }
             }
@@ -449,10 +457,12 @@ struct ResizeHandle: View {
 
 struct Favicon: View {
     let url: String?
+    var size: CGFloat = 16
     @Local private var image: NSImage?
 
-    init(url: String?) {
+    init(url: String?, size: CGFloat = 16) {
         self.url = url
+        self.size = size
         _image = Local(wrappedValue: FaviconCache.shared.cached(Self.host(url)))
     }
 
@@ -467,8 +477,8 @@ struct Favicon: View {
             }
         }
         .aspectRatio(contentMode: .fit)
-        .frame(width: 16, height: 16)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.19))
         .task(id: Self.host(url)) {
             let h = Self.host(url)
             guard !h.isEmpty else { return }
@@ -565,5 +575,111 @@ extension Color {
                   red: Double((v >> 16) & 0xFF) / 255,
                   green: Double((v >> 8) & 0xFF) / 255,
                   blue: Double(v & 0xFF) / 255)
+    }
+}
+
+// MARK: - Pinned pages
+
+/// Arc-style favourites: a grid of page tiles at the top, the same in every space.
+/// Click switches to the page's tab when it is open (or opens it); drag to reorder; drop links or tabs to pin.
+struct PinnedGrid: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var tabs: LiveTabsModel
+    @Local private var dropTarget = false
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
+
+    var body: some View {
+        let pins = store.library.pinned
+        Group {
+            if pins.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "pin")
+                    Text("Drop pages here to pin them")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .foregroundStyle(dropTarget ? Color.accentColor : Color.primary.opacity(0.18))
+                )
+            } else {
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(pins) { PinnedTile(node: $0) }
+                }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(dropTarget ? Color.accentColor.opacity(0.12) : .clear)
+                )
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { items, _ in
+            state.handlePinDrop(items, before: nil)
+        } isTargeted: { dropTarget = $0 }
+    }
+}
+
+struct PinnedTile: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var tabs: LiveTabsModel
+    let node: Node
+    @Local private var hover = false
+    @Local private var dropTarget = false
+
+    var body: some View {
+        let open = state.tab(for: node)
+        let active = open?.active == true && open?.browserID == state.attachedBrowserID
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(active ? 0.2 : hover ? 0.14 : 0.08))
+            Favicon(url: node.url, size: 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if open != nil && !active {
+                Circle().fill(Color.primary.opacity(0.5)).frame(width: 4, height: 4).padding(.bottom, 4)
+            }
+        }
+        .frame(height: 44)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(dropTarget ? Color.accentColor : active ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { hover = $0 }
+        .onTapGesture { state.openPinned(node) }
+        .help("\(node.name)\n\(node.url ?? "")")
+        .draggable(DragID.pin(node.id))
+        .dropDestination(for: String.self) { items, _ in
+            state.handlePinDrop(items, before: node.id)
+        } isTargeted: { dropTarget = $0 }
+        .contextMenu {
+            Button(open == nil ? "Open" : "Switch to Tab") { state.openPinned(node) }
+            if let s = node.url, let url = URL(string: s) {
+                Button("Open in New Tab") { state.open(url, browser: state.attachedBrowserID) }
+                Menu("Open In") {
+                    ForEach(Browsers.installed) { b in Button(b.name) { state.open(url, browser: b.bundleID) } }
+                }
+                Button("Copy Address") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(s, forType: .string)
+                }
+                Menu("Save to Space") {
+                    ForEach(state.store.library.spaces) { sp in Button(sp.name) { state.addLink(url, name: node.name, spaceID: sp.id) } }
+                }
+            }
+            Divider()
+            Button("Rename…") { state.renamePinned(node) }
+            Button("Edit Address…") { state.editPinnedURL(node) }
+            Divider()
+            Button("Unpin", role: .destructive) { state.unpin(node.id) }
+        }
     }
 }

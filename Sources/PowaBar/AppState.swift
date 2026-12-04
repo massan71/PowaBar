@@ -204,6 +204,10 @@ final class AppState: ObservableObject {
             if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))) {
                 handled = store.library.locate(id) != nil
                 move(id, toSpace: sid, folder: folder)
+            } else if item.hasPrefix(DragID.pinPrefix), let id = UUID(uuidString: String(item.dropFirst(DragID.pinPrefix.count))),
+                      let p = store.library.pinned.first(where: { $0.id == id }), let s = p.url, let url = URL(string: s) {
+                // A pinned tile dropped on a space: save a copy there, the pin stays.
+                addLink(url, name: p.name, spaceID: sid, folder: folder); handled = true
             } else {
                 for line in item.split(whereSeparator: \.isNewline) {
                     if let url = Browsers.normalizedURL(String(line)) { addLink(url, spaceID: sid, folder: folder); handled = true }
@@ -211,6 +215,152 @@ final class AppState: ObservableObject {
             }
         }
         return handled
+    }
+
+    // MARK: Pinned pages
+
+    /// Pins a page (no duplicates); without a name it starts as the host and becomes the page title once fetched.
+    func pin(_ url: URL, name: String? = nil, before: UUID? = nil) {
+        let address = url.absoluteString
+        if let existing = store.library.pinned.first(where: { Self.sameURL($0.url, address) }) {
+            if let before { movePin(existing.id, before: before) }
+            return
+        }
+        let placeholder = Browsers.host(address).isEmpty ? address : Browsers.host(address)
+        let node = Node.link(name ?? placeholder, url: address)
+        store.update { lib in
+            if let before, let i = lib.pinned.firstIndex(where: { $0.id == before }) {
+                lib.pinned.insert(node, at: i)
+            } else {
+                lib.pinned.append(node)
+            }
+        }
+        guard name == nil else { return }
+        Task { @MainActor in
+            guard let title = await PageTitle.fetch(url) else { return }
+            self.store.update { lib in
+                if let i = lib.pinned.firstIndex(where: { $0.id == node.id }), lib.pinned[i].name == placeholder {
+                    lib.pinned[i].name = title
+                }
+            }
+        }
+    }
+
+    func pin(node: Node) {
+        guard let s = node.url, let url = URL(string: s) else { return }
+        pin(url, name: node.name)
+    }
+
+    func pin(tab: LiveTab) {
+        guard let url = URL(string: tab.url) else { return }
+        pin(url, name: tab.title.isEmpty ? nil : tab.title)
+    }
+
+    func unpin(_ id: UUID) {
+        store.update { $0.pinned.removeAll { $0.id == id } }
+    }
+
+    func isPinned(_ url: String?) -> Bool { store.library.pinned.contains { Self.sameURL($0.url, url) } }
+
+    func movePin(_ id: UUID, before target: UUID?) {
+        guard id != target else { return }
+        store.update { lib in
+            guard let from = lib.pinned.firstIndex(where: { $0.id == id }) else { return }
+            let node = lib.pinned.remove(at: from)
+            if let target, let to = lib.pinned.firstIndex(where: { $0.id == target }) {
+                lib.pinned.insert(node, at: to)
+            } else {
+                lib.pinned.append(node)
+            }
+        }
+    }
+
+    func renamePinned(_ node: Node) {
+        later {
+            guard let name = Prompt.text("Rename", value: node.name), !name.isEmpty else { return }
+            self.store.update { lib in
+                if let i = lib.pinned.firstIndex(where: { $0.id == node.id }) { lib.pinned[i].name = name }
+            }
+        }
+    }
+
+    func editPinnedURL(_ node: Node) {
+        later {
+            guard let s = Prompt.text("Address", value: node.url ?? ""), let url = Browsers.normalizedURL(s) else { return }
+            self.store.update { lib in
+                if let i = lib.pinned.firstIndex(where: { $0.id == node.id }) { lib.pinned[i].url = url.absoluteString }
+            }
+        }
+    }
+
+    /// The open tab showing a pinned page: same address first, otherwise a tab on the same site
+    /// (preferring the browser the sidebar is attached to).
+    func tab(for pinned: Node) -> LiveTab? {
+        guard let s = pinned.url else { return nil }
+        let pool = tabs.tabs.sorted { a, b in
+            (a.browserID == attachedBrowserID ? 0 : 1, a.active ? 0 : 1) < (b.browserID == attachedBrowserID ? 0 : 1, b.active ? 0 : 1)
+        }
+        if let t = pool.first(where: { Self.sameURL($0.url, s) }) { return t }
+        let host = Browsers.host(s)
+        guard !host.isEmpty else { return nil }
+        return pool.first { Browsers.host($0.url) == host }
+    }
+
+    /// Clicking a pinned page switches to its tab when it is already open, like Arc; otherwise opens it
+    /// in the browser the sidebar is attached to.
+    func openPinned(_ node: Node) {
+        if let t = tab(for: node) { tabs.activate(t); return }
+        guard let s = node.url, let url = URL(string: s) else { return }
+        open(url, browser: attachedBrowserID)
+    }
+
+    /// Drops on the pinned area: reorder tiles, pin a saved link (it stays in its space), or pin dragged URLs.
+    func handlePinDrop(_ items: [String], before: UUID?) -> Bool {
+        var handled = false
+        for item in items {
+            if item.hasPrefix(DragID.pinPrefix), let id = UUID(uuidString: String(item.dropFirst(DragID.pinPrefix.count))) {
+                movePin(id, before: before); handled = true
+            } else if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))),
+                      let node = store.library.locate(id)?.node, node.kind == .link,
+                      let s = node.url, let url = URL(string: s) {
+                pin(url, name: node.name, before: before); handled = true
+            } else {
+                for line in item.split(whereSeparator: \.isNewline) {
+                    if let url = Browsers.normalizedURL(String(line)) { pin(url, before: before); handled = true }
+                }
+            }
+        }
+        return handled
+    }
+
+    func pinFrontmostPage() {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard let bid = (front.flatMap { Browsers.info($0) != nil ? $0 : nil }) ?? lastBrowserID else {
+            Toast.show("No browser to pin from", symbol: "exclamationmark.circle"); return
+        }
+        AppleScript.queue.async {
+            let page = LiveTabsModel.activePage(in: bid)
+            DispatchQueue.main.async {
+                guard let page, let url = URL(string: page.url) else {
+                    Toast.show("Couldn't read the page from \(Browsers.name(bid))", symbol: "exclamationmark.circle"); return
+                }
+                self.pin(url, name: page.title.isEmpty ? nil : page.title)
+                Toast.show("Pinned", symbol: "pin.fill")
+            }
+        }
+    }
+
+    /// Same page, ignoring the scheme's trailing slash and a "www." prefix.
+    static func sameURL(_ a: String?, _ b: String?) -> Bool {
+        func norm(_ s: String?) -> String {
+            guard var s = s?.lowercased() else { return "" }
+            for p in ["https://", "http://"] where s.hasPrefix(p) { s.removeFirst(p.count) }
+            if s.hasPrefix("www.") { s.removeFirst(4) }
+            while s.hasSuffix("/") { s.removeLast() }
+            return s
+        }
+        let x = norm(a)
+        return !x.isEmpty && x == norm(b)
     }
 
     // MARK: Browser
@@ -275,6 +425,9 @@ final class AppState: ObservableObject {
 enum DragID {
     static let prefix = "powabar-node:"
     static func make(_ id: UUID) -> String { prefix + id.uuidString }
+    /// Pinned tiles being reordered.
+    static let pinPrefix = "powabar-pin:"
+    static func pin(_ id: UUID) -> String { pinPrefix + id.uuidString }
 }
 
 /// Small modal prompts. The sidebar does not auto-hide while one is open (the app is in a modal loop).

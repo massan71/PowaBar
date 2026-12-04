@@ -12,6 +12,7 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 
 - **Attached to your browser, like Arc** – while a browser is in front, the sidebar sits beside its window, follows it as it moves or resizes, and nudges the window over so the page is never covered. It wears the browser's own toolbar colour (Safari's per-page tint, Chrome's theme), so the two read as one window. ⌘⇧Space puts it away and gives the space back. Starts with your Mac and stays invisible until a browser comes forward.
 - **Or on the screen edge** – the classic mode (Settings › General): appears when the pointer touches the edge or with ⌘⇧Space.
+- **Pinned pages** – tiles at the top of the sidebar, four per row and the same in every space, like Arc's favourites. Click switches to the page's tab when it is open (or opens it); drag tiles to reorder, drop links or tabs to pin, ⌘⌃P pins the page in front.
 - **Spaces** – each with its own color, icon and (optionally) its own browser.
 - **Folders and links** – drag to reorder into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
 - **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save.
@@ -56,6 +57,7 @@ Releases: `scripts/release.sh <version> <notes.md>` builds a universal app, veri
 | ⌘⇧Space | Show / hide the sidebar |
 | ⌘⌃K | Command panel |
 | ⌘⌃S | Save the current browser page |
+| ⌘⌃P | Pin the current browser page |
 | ⌘⌃L | Move the sidebar to the other side |
 | ⌘⌃→ / ⌘⌃← | Next / previous space |
 

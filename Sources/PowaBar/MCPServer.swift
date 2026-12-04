@@ -81,6 +81,14 @@ enum MCPServer {
          "inputSchema": schema(["id": str("Item id"), "name": str("New name")], required: ["id", "name"])],
         ["name": "delete_item", "description": "Delete a link or a folder (with its contents).",
          "inputSchema": schema(["id": str("Item id")], required: ["id"])],
+        ["name": "list_pinned", "description": "List the pinned pages (the tiles at the top of the sidebar, shared by all spaces), in order, with ids.",
+         "inputSchema": schema([:])],
+        ["name": "pin_url", "description": "Pin a page to the top of the sidebar. Without a name, the page title is fetched.",
+         "inputSchema": schema(["url": str("The address"), "name": str("Display name"),
+                                "position": ["type": "integer", "description": "1-based position; omit to add at the end"]],
+                               required: ["url"])],
+        ["name": "unpin", "description": "Remove a pinned page, by its id or its address.",
+         "inputSchema": schema(["id": str("Pinned page id"), "url": str("Pinned page address")])],
         ["name": "open_url", "description": "Open an address in the user's browser.",
          "inputSchema": schema(["url": str("The address"), "browser": str("Browser name, e.g. Safari, Arc, Google Chrome. Optional.")],
                                required: ["url"])],
@@ -216,6 +224,38 @@ enum MCPServer {
             store.update { removed = $0.removeNode(id) }
             guard let removed else { throw ToolError(message: "No item with that id.") }
             return "Deleted “\(removed.name)”."
+
+        case "list_pinned":
+            let pins = store.library.pinned
+            if pins.isEmpty { return "No pinned pages." }
+            return pins.enumerated().map { "\($0.offset + 1). \($0.element.name) — \($0.element.url ?? "") — id: \($0.element.id.uuidString)" }
+                .joined(separator: "\n")
+
+        case "pin_url":
+            guard let url = Browsers.normalizedURL(try need("url")) else { throw ToolError(message: "Not a valid URL.") }
+            if let existing = store.library.pinned.first(where: { AppState.sameURL($0.url, url.absoluteString) }) {
+                return "Already pinned as “\(existing.name)”. id: \(existing.id.uuidString)"
+            }
+            let title = arg("name") ?? blocking { await PageTitle.fetch(url) } ?? Browsers.host(url.absoluteString)
+            let node = Node.link(title, url: url.absoluteString)
+            let position = (a["position"] as? Int) ?? (a["position"] as? Double).map(Int.init)
+            store.update { lib in
+                if let p = position { lib.pinned.insert(node, at: min(max(p - 1, 0), lib.pinned.count)) } else { lib.pinned.append(node) }
+            }
+            return "Pinned “\(title)”. id: \(node.id.uuidString)"
+
+        case "unpin":
+            let id = arg("id").flatMap(UUID.init(uuidString:))
+            let address = arg("url")
+            guard id != nil || address != nil else { throw ToolError(message: "Give the id or the url of the pinned page.") }
+            var removed: Node?
+            store.update { lib in
+                if let i = lib.pinned.firstIndex(where: { $0.id == id || (address != nil && AppState.sameURL($0.url, address)) }) {
+                    removed = lib.pinned.remove(at: i)
+                }
+            }
+            guard let removed else { throw ToolError(message: "No pinned page matches.") }
+            return "Unpinned “\(removed.name)”."
 
         case "open_url":
             guard let url = Browsers.normalizedURL(try need("url")) else { throw ToolError(message: "Not a valid URL.") }

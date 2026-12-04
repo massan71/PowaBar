@@ -133,6 +133,12 @@ final class CommandModel: ObservableObject {
             if let s = [a, b].compactMap({ $0 }).max() { scored.append((item, s + bonus)) }
         }
 
+        for node in state.store.library.pinned {
+            consider(CommandItem(id: "pin." + node.id.uuidString, title: node.name, subtitle: "Pinned  ·  " + Browsers.host(node.url),
+                                 icon: .favicon(node.url), badge: "Pinned") {
+                state.openPinned(node)
+            }, bonus: q.isEmpty ? 60 : 40)
+        }
         for space in state.store.library.spaces {
             for (node, path) in space.items.flattenedLinks() {
                 let sub = ([space.name] + path).joined(separator: " › ") + "  ·  " + Browsers.host(node.url)
@@ -159,6 +165,7 @@ final class CommandModel: ObservableObject {
         let commands: [(String, String, () -> Void)] = [
             ("Show / Hide Sidebar", "sidebar.left", { state.sidebar.toggle() }),
             ("Save Current Browser Page", "square.and.arrow.down", { state.saveFrontmostPage() }),
+            ("Pin Current Browser Page", "pin", { state.pinFrontmostPage() }),
             ("New Link…", "link.badge.plus", { state.promptNewLink() }),
             ("New Folder…", "folder.badge.plus", { state.promptNewFolder() }),
             ("New Space…", "plus.square.on.square", { state.promptNewSpace() }),

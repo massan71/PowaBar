@@ -80,15 +80,18 @@ struct Space: Codable, Identifiable, Hashable {
 
 struct Library: Codable {
     var version: Int = 1
+    /// Pinned pages shown as tiles at the top of the sidebar, shared by every space (like Arc's favourites).
+    var pinned: [Node] = []
     var spaces: [Space]
 
-    init(spaces: [Space]) { self.spaces = spaces }
+    init(spaces: [Space], pinned: [Node] = []) { self.spaces = spaces; self.pinned = pinned }
 
-    enum CodingKeys: String, CodingKey { case version, spaces }
+    enum CodingKeys: String, CodingKey { case version, pinned, spaces }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        pinned = (try c.decodeIfPresent([Node].self, forKey: .pinned) ?? []).filter { $0.kind == .link && $0.url != nil }
         spaces = try c.decodeIfPresent([Space].self, forKey: .spaces) ?? []
     }
 

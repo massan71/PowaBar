@@ -53,6 +53,7 @@ enum Shortcuts {
         hk.register(keyCode: kVK_Space, modifiers: cmdKey | shiftKey) { state.sidebar.toggle() }
         hk.register(keyCode: kVK_ANSI_K, modifiers: cmdKey | controlKey) { state.command.toggle() }
         hk.register(keyCode: kVK_ANSI_S, modifiers: cmdKey | controlKey) { state.saveFrontmostPage() }
+        hk.register(keyCode: kVK_ANSI_P, modifiers: cmdKey | controlKey) { state.pinFrontmostPage() }
         hk.register(keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey) { state.toggleSide() }
         hk.register(keyCode: kVK_RightArrow, modifiers: cmdKey | controlKey) { state.cycleSpace(1) }
         hk.register(keyCode: kVK_LeftArrow, modifiers: cmdKey | controlKey) { state.cycleSpace(-1) }
