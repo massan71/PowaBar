@@ -21,6 +21,7 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **Folders and links** – drag to reorder into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
 - **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save. **Move tabs between browsers**: drag a tab onto another browser's name, or right-click › Move to (a whole browser: right-click its name › Move All Tabs to). When the sidebar is attached, the stack button next to "Open tabs" shows every browser's tabs.
 - **Tab Parking** – turn it on in Settings › Spaces & Tabs: tabs you haven't looked at for a while (12 hours to 2 weeks), in every browser, close by themselves and wait in the sidebar's **Parked** list, where a click reopens them in the browser they came from; save or pin them from the right-click menu, or find them from the search box. They're forgotten after a week, a month or three. Pinned pages, the tab in front of each window and sites you list are never parked; right-click a tab › Park Tab to park one now.
+- **Obsidian** – ⌘⌃N (or the pencil at the top of the sidebar) makes a note in your vault about the page in front, with the text you selected quoted and the address in the frontmatter (`source:`, like Obsidian Web Clipper); on a page that already has a note, the quote is added to it. Pages with a note show it under the search box and their tabs get a note mark, and notes turn up in the search box and the command panel. PowaBar finds the vault open in Obsidian by itself (or pick one in Settings › Obsidian) and just reads and writes its Markdown files: no plugin needed.
 - **Command panel (⌘⌃K)** – fuzzy search across saved links, open tabs, spaces and commands; ⇧↩ searches the web; ⌃↩ asks Claude.
 - **Ask Claude** – streaming answers from the Anthropic API with your own key (stored in the Keychain).
 - **MCP server** – `PowaBar --mcp` lets Claude Code / Claude Desktop search, add, move, open links and read or save your open tabs.
@@ -64,6 +65,7 @@ Releases: `scripts/release.sh <version> <notes.md>` builds a universal app, veri
 | ⌘⌃K | Command panel |
 | ⌘⌃S | Save the current browser page |
 | ⌘⌃P | Pin the current browser page |
+| ⌘⌃N | Note in Obsidian on the current page |
 | ⌘⌃L | Move the sidebar to the other side |
 | ⌘⌃→ / ⌘⌃← | Next / previous space |
 
@@ -80,7 +82,7 @@ Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `crea
 ## Development
 
 - `POWABAR_DATA_DIR=/tmp/x` uses a separate library file (handy for tests).
-- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box; `--backup-now` / `--restore-latest` (no confirmation) exercise backups, best with `POWABAR_DATA_DIR` and `POWABAR_BACKUP_DIR` pointing at test folders; `--peek` previews the first pinned page; `--park-dry-run` logs the tabs Tab Parking would close instead of closing them.
+- `--show-sidebar` / `--show-command` open a panel at launch; `--search <text>` fills in the sidebar's search box; `--backup-now` / `--restore-latest` (no confirmation) exercise backups, best with `POWABAR_DATA_DIR` and `POWABAR_BACKUP_DIR` pointing at test folders; `--peek` previews the first pinned page; `--note-page` runs ⌘⌃N two seconds after launch; `--park-dry-run` logs the tabs Tab Parking would close instead of closing them.
 - Icons are drawn in code: edit `scripts/make-icons.swift`, then run `swift scripts/make-icons.swift` to regenerate `Resources/AppIcon.icns` and the menu bar icon.
 - Attach diagnostics: `log stream --info --predicate 'subsystem == "io.github.massan71.powabar"'`.
 

@@ -8,6 +8,7 @@ struct Suggestion: Identifiable, Equatable {
         case link(Node)
         case tab(LiveTab)
         case parked(ParkedTab)
+        case note(VaultNote)
         case web(String)
     }
     let kind: Kind
@@ -18,6 +19,7 @@ struct Suggestion: Identifiable, Equatable {
         case .link(let n): return "link." + n.id.uuidString
         case .tab(let t): return "tab." + t.id
         case .parked(let p): return "parked." + p.id.uuidString
+        case .note(let n): return "note." + n.path
         case .web(let s): return "web." + s
         }
     }
@@ -26,6 +28,7 @@ struct Suggestion: Identifiable, Equatable {
         case .pinned(let n), .link(let n): return n.name
         case .tab(let t): return t.displayTitle
         case .parked(let p): return p.displayTitle
+        case .note(let n): return n.title
         case .web(let s): return s
         }
     }
@@ -34,6 +37,7 @@ struct Suggestion: Identifiable, Equatable {
         case .pinned(let n), .link(let n): return n.url
         case .tab(let t): return t.url
         case .parked(let p): return p.url
+        case .note(let n): return n.urls.first
         case .web: return nil
         }
     }
@@ -43,6 +47,7 @@ struct Suggestion: Identifiable, Equatable {
         case .link: return "Saved"
         case .tab: return "Tab"
         case .parked: return "Parked"
+        case .note: return "Note"
         case .web: return nil
         }
     }
@@ -106,7 +111,8 @@ final class SuggestModel: ObservableObject {
         func consider(_ s: Suggestion, _ text: String, bonus: Int) {
             guard let sc = [Fuzzy.score(q, text), Fuzzy.score(q, Browsers.host(s.url)).map { $0 - 50 }].compactMap({ $0 }).max(),
                   sc >= 900 || q.count <= 2 && sc > 0 else { return }  // substring matches; very short queries anything that fits
-            let key = s.url.map(normalized) ?? s.id
+            // A note about a page is its own result, not a duplicate of the page.
+            let key: String = { if case .note = s.kind { return s.id }; return s.url.map(normalized) ?? s.id }()
             guard seen.insert(key).inserted else { return }
             scored.append((s, sc + bonus))
         }
@@ -114,6 +120,11 @@ final class SuggestModel: ObservableObject {
         let attached = state.attachedBrowserID
         for t in state.tabs.tabs where attached == nil || t.browserID == attached {
             consider(Suggestion(kind: .tab(t)), t.displayTitle, bonus: 60)
+        }
+        if Prefs.obsidianSearch {
+            for n in state.obsidian.notes {
+                consider(Suggestion(kind: .note(n)), n.folder.isEmpty ? n.title : n.title + " " + n.folder, bonus: 10)
+            }
         }
         for p in state.store.library.parked { consider(Suggestion(kind: .parked(p)), p.displayTitle, bonus: 20) }
         for space in state.store.library.spaces {

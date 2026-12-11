@@ -44,6 +44,8 @@ enum Shortcuts {
         ("⌘⇧Space", "Show / hide the sidebar"),
         ("⌘⌃K", "Command panel (search links, tabs, commands; ⌃↩ asks Claude)"),
         ("⌘⌃S", "Save the current browser page to the current space"),
+        ("⌘⌃P", "Pin the current browser page"),
+        ("⌘⌃N", "Note in Obsidian on the current page (with the selected text)"),
         ("⌘⌃L", "Move the sidebar to the other side"),
         ("⌘⌃→ / ⌘⌃←", "Next / previous space"),
     ]
@@ -54,6 +56,7 @@ enum Shortcuts {
         hk.register(keyCode: kVK_ANSI_K, modifiers: cmdKey | controlKey) { state.command.toggle() }
         hk.register(keyCode: kVK_ANSI_S, modifiers: cmdKey | controlKey) { state.saveFrontmostPage() }
         hk.register(keyCode: kVK_ANSI_P, modifiers: cmdKey | controlKey) { state.pinFrontmostPage() }
+        hk.register(keyCode: kVK_ANSI_N, modifiers: cmdKey | controlKey) { state.noteOnFrontmostPage() }
         hk.register(keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey) { state.toggleSide() }
         hk.register(keyCode: kVK_RightArrow, modifiers: cmdKey | controlKey) { state.cycleSpace(1) }
         hk.register(keyCode: kVK_LeftArrow, modifiers: cmdKey | controlKey) { state.cycleSpace(-1) }

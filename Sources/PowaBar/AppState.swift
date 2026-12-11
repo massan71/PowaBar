@@ -16,6 +16,7 @@ final class AppState: ObservableObject {
     lazy var context = ContextSpaces(store: store)
     lazy var parking = TabParking(state: self)
     lazy var preview = PinPreview(state: self)
+    let obsidian = Obsidian()
     /// Browser the sidebar is currently glued to (attach mode).
     @Published var attachedBrowserID: String?
     /// The sidebar is currently glued to a browser window (drives the native look).
@@ -46,6 +47,7 @@ final class AppState: ObservableObject {
         pinStatus.start()
         context.start()
         parking.start()
+        obsidian.start()
         if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browsers.info(id) != nil { lastBrowserID = id }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .compactMap { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }
@@ -411,6 +413,48 @@ final class AppState: ObservableObject {
                 self.addLink(url, name: page.title.isEmpty ? nil : page.title, spaceID: spaceID)
                 Toast.show("Saved to \(spaceName)", symbol: "checkmark.circle.fill")
             }
+        }
+    }
+
+    /// ⌘⌃N: a note in Obsidian about the page in front, with the selected text quoted.
+    func noteOnFrontmostPage() {
+        guard obsidian.isReady else {
+            Toast.show("Choose your Obsidian vault in Settings", symbol: "exclamationmark.circle")
+            openSettings(); return
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard let bid = (front.flatMap { Browsers.info($0) != nil ? $0 : nil }) ?? lastBrowserID else {
+            Toast.show("No browser page to take a note on", symbol: "exclamationmark.circle"); return
+        }
+        Obsidian.captureSelection { quote in
+            AppleScript.queue.async {
+                let page = LiveTabsModel.activePage(in: bid)
+                DispatchQueue.main.async {
+                    guard let page else {
+                        Toast.show("Couldn't read the page from \(Browsers.name(bid))", symbol: "exclamationmark.circle"); return
+                    }
+                    self.writeNote(title: page.title, url: page.url, quote: quote)
+                }
+            }
+        }
+    }
+
+    /// From a tab's menu: no selection to quote (the tab may not be in front).
+    func noteOn(tab: LiveTab) {
+        guard obsidian.isReady else { openSettings(); return }
+        writeNote(title: tab.title, url: tab.url, quote: nil)
+    }
+
+    private func writeNote(title: String, url: String, quote: String?) {
+        let existed = !obsidian.notes(for: url).isEmpty
+        do {
+            let path = try obsidian.notePage(title: title, url: url, quote: quote)
+            let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            let what = existed ? (quote == nil ? "Note" : "Added to note") : "New note"
+            Toast.show("\(what): \(name)", symbol: "note.text")
+            if Prefs.obsidianOpen { Obsidian.openInObsidian(path) }
+        } catch {
+            Toast.show(error.localizedDescription, symbol: "exclamationmark.circle")
         }
     }
 

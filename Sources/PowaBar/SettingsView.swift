@@ -6,6 +6,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             SpacesTabsSettings().tabItem { Label("Spaces & Tabs", systemImage: "square.stack.3d.up") }
+            ObsidianSettings(obsidian: AppState.shared.obsidian).tabItem { Label("Obsidian", systemImage: "note.text") }
             AISettings().tabItem { Label("AI & MCP", systemImage: "sparkles") }
             BackupSettings(backup: AppState.shared.backup).tabItem { Label("Backup", systemImage: "icloud") }
             ShortcutsSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
@@ -361,5 +362,78 @@ private struct SpacesTabsSettings: View {
             parts.append(String(format: "%02d:%02d–%02d:%02d", f / 60, f % 60, t / 60, t % 60))
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct ObsidianSettings: View {
+    @ObservedObject var obsidian: Obsidian
+    @AppStorage("obsidian") private var enabled = true
+    @AppStorage("obsidianVault") private var vaultPath = ""
+    @AppStorage("obsidianFolder") private var folder = "Web"
+    @AppStorage("obsidianOpen") private var openAfter = true
+    @AppStorage("obsidianQuote") private var quote = true
+    @AppStorage("obsidianSearch") private var search = true
+    @Local private var axTrusted = BrowserAttach.isTrusted
+
+    private var known: [URL] { Obsidian.knownVaults() }
+
+    var body: some View {
+        Form {
+            Section(header: SectionLabel("Vault", "books.vertical")) {
+                Toggle("Use Obsidian", isOn: $enabled)
+                if enabled {
+                    Picker("Vault", selection: $vaultPath) {
+                        Text(known.first.map { "Open in Obsidian (\($0.lastPathComponent))" } ?? "Open in Obsidian (none found)").tag("")
+                        ForEach(known, id: \.path) { v in Text(v.lastPathComponent).tag(v.path) }
+                        if !vaultPath.isEmpty && !known.contains(where: { $0.path == vaultPath }) {
+                            Text((vaultPath as NSString).lastPathComponent).tag(vaultPath)
+                        }
+                    }
+                    LabeledContent("Folder") {
+                        HStack {
+                            Text(obsidian.vault?.path ?? "No vault").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Button("Choose…") { choose() }
+                        }
+                    }
+                    LabeledContent("Notes") {
+                        let linked = obsidian.notes.filter { !$0.urls.isEmpty }.count
+                        Text(obsidian.vault == nil ? "–" : "\(obsidian.notes.count) notes, \(linked) about a web page").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if enabled {
+                Section(header: SectionLabel("Page notes", "square.and.pencil")) {
+                    LabeledContent("New notes go in") {
+                        TextField("", text: $folder, prompt: Text("Vault root"))
+                            .textFieldStyle(.roundedBorder).frame(width: 180)
+                    }
+                    Toggle("Quote the text selected on the page", isOn: $quote)
+                    if quote && !axTrusted {
+                        LabeledContent("Accessibility access") {
+                            Button("Allow…") { BrowserAttach.requestAccessibility(); BrowserAttach.openAccessibilitySettings() }
+                            Button("Check Again") { axTrusted = BrowserAttach.isTrusted }
+                        }
+                    }
+                    Toggle("Open the note in Obsidian", isOn: $openAfter)
+                    Text("⌘⌃N, the pencil at the top of the sidebar or a tab's menu make a note about the page, with its address in the frontmatter (source:, like Obsidian Web Clipper). If the page already has a note, the selected text is added to it. Pages with a note show it under the search box, and their tabs get a note mark. The selected text is copied with ⌘C and the clipboard is put back.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section(header: SectionLabel("Search", "magnifyingglass")) {
+                    Toggle("Find notes from the sidebar's search box and the command panel", isOn: $search)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func choose() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.prompt = "Use as Vault"
+        p.message = "Choose your Obsidian vault folder"
+        if let v = obsidian.vault { p.directoryURL = v }
+        NSApp.activate()
+        if p.runModal() == .OK, let u = p.url { vaultPath = u.path }
     }
 }

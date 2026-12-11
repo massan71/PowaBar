@@ -3,6 +3,7 @@ import AppKit
 
 struct SidebarView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var obsidian: Obsidian
     @EnvironmentObject var store: Store
     @EnvironmentObject var tabs: LiveTabsModel
     @AppStorage("liveTabs") private var liveTabsOn = true
@@ -48,6 +49,7 @@ struct SidebarView: View {
                 header
                 PinnedGrid()
                 WebSearchField()
+                PageNoteBar()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         if liveTabsOn { liveTabsSection }
@@ -89,6 +91,9 @@ struct SidebarView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             Spacer()
+            if obsidian.isReady {
+                IconButton(symbol: "square.and.pencil", help: "Note in Obsidian on this page, with the selected text (⌘⌃N)") { state.noteOnFrontmostPage() }
+            }
             IconButton(symbol: "magnifyingglass", help: "Command panel (⌘⌃K)") { state.command.show() }
             IconButton(symbol: "gearshape", help: "Settings") { state.openSettings() }
         }
@@ -379,6 +384,7 @@ struct SpaceMenu: View {
 struct LiveTabRow: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var tabs: LiveTabsModel
+    @EnvironmentObject var obsidian: Obsidian
     let tab: LiveTab
     @Local private var hover = false
 
@@ -387,6 +393,10 @@ struct LiveTabRow: View {
             Favicon(url: tab.url)
             Text(tab.displayTitle).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
+            if !hover, let note = obsidian.notes(for: tab.url).first {
+                Image(systemName: "note.text").font(.system(size: 10)).foregroundStyle(.secondary)
+                    .help("Has a note in Obsidian: \(note.title)")
+            }
             if hover {
                 Button { tabs.close(tab) } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 16, height: 16)
@@ -412,6 +422,14 @@ struct LiveTabRow: View {
             Button("Switch to Tab") { tabs.activate(tab) }
             if !state.isPinned(tab.url) { Button("Pin to Top") { state.pin(tab: tab) } }
             Button("Park Tab") { state.parking.park([tab]) }.disabled(!LiveTabsModel.isMovable(tab))
+            if obsidian.isReady {
+                let notes = obsidian.notes(for: tab.url)
+                if notes.isEmpty {
+                    Button("Note in Obsidian") { state.noteOn(tab: tab) }
+                } else {
+                    ForEach(notes) { n in Button("Open Note “\(n.title)”") { obsidian.open(n) } }
+                }
+            }
             Menu("Move to") {
                 ForEach(Browsers.installed.filter { $0.bundleID != tab.browserID }) { b in
                     Button(b.name) { MoveTabs.run([tab], to: b.bundleID, tabs: tabs) }
@@ -758,6 +776,7 @@ struct PinnedTile: View {
 /// open tabs and saved links, then the search engine's suggestions; ↑↓ pick one. Esc clears it.
 struct WebSearchField: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var obsidian: Obsidian
     @StateObject private var suggest = SuggestModel()
     @Local private var text = ""
     @FocusState private var focused: Bool
@@ -787,6 +806,7 @@ struct WebSearchField: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
         .onChange(of: text) { _, t in suggest.update(t, state: state) }
+        .onChange(of: obsidian.notes) { _, _ in if !text.isEmpty { suggest.update(text, state: state) } }
         .onAppear {
             // Development: `--search <text>` starts with the box filled in.
             let args = CommandLine.arguments
@@ -855,6 +875,7 @@ struct WebSearchField: View {
         case .pinned(let n): state.openPinned(n)
         case .tab(let t): state.tabs.activate(t)
         case .parked(let p): state.parking.reopen(p)
+        case .note(let n): state.obsidian.open(n)
         case .link(let n):
             if let s = n.url, let u = URL(string: s) { state.open(u, browser: state.attachedBrowserID) }
         case .web(let phrase):
@@ -870,7 +891,12 @@ struct SuggestionRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            if case .web = item.kind {
+            if case .note = item.kind {
+                Image(systemName: "note.text")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 14)
+            } else if case .web = item.kind {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)

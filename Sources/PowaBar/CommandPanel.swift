@@ -155,6 +155,15 @@ final class CommandModel: ObservableObject {
                 state.tabs.activate(tab)
             }, bonus: q.isEmpty ? 50 : 20)
         }
+        if Prefs.obsidianSearch && !q.isEmpty {
+            for n in state.obsidian.notes {
+                let sub = "Obsidian" + (n.folder.isEmpty ? "" : "  ·  " + n.folder)
+                consider(CommandItem(id: "note." + n.path, title: n.title, subtitle: sub,
+                                     icon: .symbol("note.text"), badge: "Note") {
+                    state.obsidian.open(n)
+                }, bonus: 0)
+            }
+        }
         for space in state.store.library.spaces {
             consider(CommandItem(id: "space." + space.id.uuidString, title: "Go to space: \(space.name)", subtitle: "Space",
                                  icon: .symbol(space.symbol), badge: "Space") {
@@ -166,6 +175,7 @@ final class CommandModel: ObservableObject {
             ("Show / Hide Sidebar", "sidebar.left", { state.sidebar.toggle() }),
             ("Save Current Browser Page", "square.and.arrow.down", { state.saveFrontmostPage() }),
             ("Pin Current Browser Page", "pin", { state.pinFrontmostPage() }),
+            ("Note in Obsidian on Current Page", "square.and.pencil", { state.noteOnFrontmostPage() }),
             ("New Link…", "link.badge.plus", { state.promptNewLink() }),
             ("New Folder…", "folder.badge.plus", { state.promptNewFolder() }),
             ("New Space…", "plus.square.on.square", { state.promptNewSpace() }),

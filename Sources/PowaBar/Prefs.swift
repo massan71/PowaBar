@@ -36,6 +36,14 @@ enum Prefs {
     }
     /// A live preview of a pinned page when the pointer rests on its tile.
     static var pinPreview: Bool { d.object(forKey: "pinPreview") as? Bool ?? true }
+    /// Obsidian: page notes and notes in search. The vault is the one chosen, else the one open in Obsidian.
+    static var obsidian: Bool { d.object(forKey: "obsidian") as? Bool ?? true }
+    static var obsidianVault: String { d.string(forKey: "obsidianVault") ?? "" }
+    /// Folder inside the vault for new page notes.
+    static var obsidianFolder: String { d.string(forKey: "obsidianFolder") ?? "Web" }
+    static var obsidianOpen: Bool { d.object(forKey: "obsidianOpen") as? Bool ?? true }
+    static var obsidianQuote: Bool { d.object(forKey: "obsidianQuote") as? Bool ?? true }
+    static var obsidianSearch: Bool { d.object(forKey: "obsidianSearch") as? Bool ?? true }
     static var searchURL: String { d.string(forKey: "searchURL") ?? "https://www.google.com/search?q=%s" }
     static var aiModel: String { d.string(forKey: "aiModel") ?? "claude-opus-5-5" }
     static var aiShareCurrentPage: Bool { d.object(forKey: "aiShareCurrentPage") as? Bool ?? true }
