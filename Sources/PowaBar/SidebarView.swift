@@ -61,8 +61,8 @@ struct SidebarView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(rootDropTarget ? accent.opacity(0.08) : .clear)
-                .dropDestination(for: String.self) { items, _ in
-                    state.handleDrop(items, spaceID: space?.id, folder: nil)
+                .acceptsDrops { drop in
+                    state.handleDrop(drop, spaceID: space?.id, folder: nil)
                 } isTargeted: { rootDropTarget = $0 }
                 footer
             }
@@ -151,7 +151,9 @@ struct SidebarView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
             }
-            ForEach(space.items) { NodeRow(node: $0, spaceID: space.id, depth: 0) }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(space.items) { NodeRow(node: $0, spaceID: space.id, depth: 0) }
+            }
         }
     }
 
@@ -179,13 +181,13 @@ struct SidebarView: View {
                                 .foregroundStyle(Color(hex: sp.colorHex))
                                 .frame(width: 28, height: 28)
                         }
-                        .dropDestination(for: String.self) { items, _ in
+                        .acceptsDrops { drop in
                             // Another space button dropped here: put it before this one. Anything else is saved into this space.
-                            if let moved = items.compactMap(DragID.spaceID).first {
+                            if let moved = drop.items.compactMap(DragID.spaceID).first {
                                 withAnimation(.easeOut(duration: 0.15)) { state.moveSpace(moved, before: sp.id) }
                                 return true
                             }
-                            return state.handleDrop(items, spaceID: sp.id, folder: nil)
+                            return state.handleDrop(drop, spaceID: sp.id, folder: nil)
                         }
                     }
                 }
@@ -219,10 +221,10 @@ struct NodeRow: View {
     let spaceID: UUID
     let depth: Int
     @Local private var hover = false
-    @Local private var dropTarget = false
+    @Local private var dropSpot: RowDrop.Spot? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
             row
             if node.kind == .folder && node.expanded {
                 ForEach(node.children ?? []) { child in
@@ -260,8 +262,17 @@ struct NodeRow: View {
         .frame(height: 28)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(dropTarget ? Color.accentColor.opacity(0.25) : hover ? Color.primary.opacity(0.08) : .clear)
+                .fill(dropSpot == .into ? Color.accentColor.opacity(0.25) : hover ? Color.primary.opacity(0.08) : .clear)
         )
+        // The gap between rows belongs to the rows, so a drop there isn't taken by the list behind them.
+        .padding(.vertical, 0.5)
+        .overlay(alignment: dropSpot == .after ? .bottom : .top) {
+            if dropSpot == .before || dropSpot == .after {
+                Capsule().fill(Color.accentColor).frame(height: 2)
+                    .padding(.leading, CGFloat(depth) * 14 + 6).padding(.trailing, 6)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture {
@@ -270,23 +281,47 @@ struct NodeRow: View {
         .help(node.url ?? node.name)
         .contextMenu { NodeMenu(node: node, spaceID: spaceID) }
         .draggable(DragID.make(node.id))
-        .modifier(FolderDrop(node: node, spaceID: spaceID, target: $dropTarget))
+        .onDrop(of: Dropped.types, delegate: RowDrop(state: state, node: node, spaceID: spaceID, spot: $dropSpot))
     }
 }
 
-private struct FolderDrop: ViewModifier {
-    @EnvironmentObject var state: AppState
+/// Drops on a saved item: the upper or lower part of a row puts the item before or after it,
+/// the middle of a folder puts it inside.
+struct RowDrop: DropDelegate {
+    enum Spot { case before, into, after }
+    static let rowHeight: CGFloat = 29
+
+    let state: AppState
     let node: Node
     let spaceID: UUID
-    @Binding var target: Bool
+    @Binding var spot: Spot?
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if node.kind == .folder {
-            content.dropDestination(for: String.self) { items, _ in
-                state.handleDrop(items, spaceID: spaceID, folder: node.id)
-            } isTargeted: { target = $0 }
-        } else {
-            content
+    private func spot(at y: CGFloat) -> Spot {
+        let f = y / Self.rowHeight
+        guard node.kind == .folder else { return f < 0.5 ? .before : .after }
+        if f < 0.25 { return .before }
+        // Below an open folder's row come its own items, so "after" would be misleading there.
+        return f > 0.75 && !node.expanded ? .after : .into
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: Dropped.types) }
+    func dropEntered(info: DropInfo) { spot = spot(at: info.location.y) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let s = spot(at: info.location.y)
+        if spot != s { spot = s }
+        return nil
+    }
+    func dropExited(info: DropInfo) { spot = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let s = spot(at: info.location.y)
+        spot = nil
+        return Dropped.take(info) { drop in
+            withAnimation(.easeOut(duration: 0.15)) {
+                s == .into
+                    ? state.handleDrop(drop, spaceID: spaceID, folder: node.id)
+                    : state.handleDrop(drop, spaceID: spaceID, folder: nil, beside: (node.id, s == .after))
+            }
         }
     }
 }
@@ -676,8 +711,8 @@ struct PinnedGrid: View {
         .padding(.top, 2)
         .padding(.bottom, 6)
         .contentShape(Rectangle())
-        .dropDestination(for: String.self) { items, _ in
-            state.handlePinDrop(items, before: nil)
+        .acceptsDrops { drop in
+            state.handlePinDrop(drop, before: nil)
         } isTargeted: { dropTarget = $0 }
     }
 }
@@ -738,8 +773,8 @@ struct PinnedTile: View {
         .onTapGesture { state.preview.hide(); state.openPinned(node) }
         .help("\(node.name)\n\(node.url ?? "")")
         .draggable(DragID.pin(node.id))
-        .dropDestination(for: String.self) { items, _ in
-            state.handlePinDrop(items, before: node.id)
+        .acceptsDrops { drop in
+            state.handlePinDrop(drop, before: node.id)
         } isTargeted: { dropTarget = $0 }
         .contextMenu {
             if let h = status.health[node.id], h != .unknown {
@@ -965,10 +1000,10 @@ struct BrowserGroupHeader: View {
         )
         .padding(.top, 2)
         .contentShape(Rectangle())
-        .dropDestination(for: String.self) { items, _ in
+        .acceptsDrops { drop in
             // Tab rows are dragged as their address: move the matching tab(s) from other browsers.
             var picked: [LiveTab] = []
-            for u in items {
+            for u in drop.items {
                 if let t = tabs.tabs.first(where: { $0.url == u && $0.browserID != group.id && !picked.contains($0) }) { picked.append(t) }
             }
             guard !picked.isEmpty else { return false }

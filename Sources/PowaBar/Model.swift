@@ -226,6 +226,14 @@ struct Library: Codable {
         if !spaces[si].items.insertNode(node, intoFolder: folder) { spaces[si].items.append(node) }
         return true
     }
+
+    /// Moves a node right before or after another one, wherever that one is.
+    @discardableResult
+    mutating func moveNode(_ id: UUID, beside target: UUID, after: Bool) -> Bool {
+        guard id != target, let found = locate(id), let dest = locate(target),
+              found.node.children?.findNode(target) == nil, let node = removeNode(id) else { return false }
+        return spaces[dest.spaceIndex].items.insertNode(node, beside: target, after: after)
+    }
 }
 
 extension Array where Element == Node {
@@ -266,6 +274,18 @@ extension Array where Element == Node {
             ok = true
         }
         return ok
+    }
+
+    @discardableResult
+    mutating func insertNode(_ node: Node, beside target: UUID, after: Bool) -> Bool {
+        if let i = firstIndex(where: { $0.id == target }) {
+            insert(node, at: after ? i + 1 : i)
+            return true
+        }
+        for i in indices where self[i].children != nil {
+            if self[i].children!.insertNode(node, beside: target, after: after) { return true }
+        }
+        return false
     }
 
     /// Every link, with the folder names leading to it.

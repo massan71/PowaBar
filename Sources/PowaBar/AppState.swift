@@ -155,21 +155,26 @@ final class AppState: ObservableObject {
     }
 
     /// Adds a link; when no name is given it starts as the host and is replaced by the page title once fetched.
-    func addLink(_ url: URL, name: String? = nil, spaceID: UUID? = nil, folder: UUID? = nil) {
-        guard let sid = spaceID ?? currentSpace?.id else { return }
+    /// `beside` puts it next to an existing item instead of at the end.
+    @discardableResult
+    func addLink(_ url: URL, name: String? = nil, spaceID: UUID? = nil, folder: UUID? = nil,
+                 beside: (id: UUID, after: Bool)? = nil) -> UUID? {
+        guard let sid = spaceID ?? currentSpace?.id else { return nil }
         let placeholder = Browsers.host(url.absoluteString).isEmpty ? url.absoluteString : Browsers.host(url.absoluteString)
         let node = Node.link(name ?? placeholder, url: url.absoluteString)
         store.update { lib in
             guard let i = lib.spaceIndex(sid) else { return }
+            if let beside, lib.spaces[i].items.insertNode(node, beside: beside.id, after: beside.after) { return }
             if !lib.spaces[i].items.insertNode(node, intoFolder: folder) { lib.spaces[i].items.append(node) }
         }
-        guard name == nil else { return }
+        guard name == nil else { return node.id }
         Task { @MainActor in
             guard let title = await PageTitle.fetch(url) else { return }
             self.store.update { lib in
                 lib.mutateNode(node.id) { n in if n.name == placeholder { n.name = title } }
             }
         }
+        return node.id
     }
 
     func promptNewLink(spaceID: UUID? = nil, folder: UUID? = nil) {
@@ -229,20 +234,34 @@ final class AppState: ObservableObject {
     }
 
     /// Handles strings dropped on the sidebar: internal node moves, or URLs (links dragged from a browser, live tabs).
-    func handleDrop(_ items: [String], spaceID: UUID?, folder: UUID?) -> Bool {
+    /// With `beside` they land right before or after that item; otherwise at the end of the folder or space.
+    @discardableResult
+    func handleDrop(_ drop: Dropped, spaceID: UUID?, folder: UUID?, beside: (id: UUID, after: Bool)? = nil) -> Bool {
         guard let sid = spaceID ?? currentSpace?.id else { return false }
         var handled = false
-        for item in items {
+        var spot = beside
+        // Several items dropped together keep their order.
+        func placed(_ id: UUID?) {
+            handled = true
+            if spot != nil, let id { spot = (id, true) }
+        }
+        for item in drop.items {
             if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))) {
-                handled = store.library.locate(id) != nil
-                move(id, toSpace: sid, folder: folder)
+                if let s = spot {
+                    var ok = false
+                    store.update { ok = $0.moveNode(id, beside: s.id, after: s.after) }
+                    if ok { placed(id) }
+                } else if store.library.locate(id) != nil {
+                    move(id, toSpace: sid, folder: folder)
+                    handled = true
+                }
             } else if item.hasPrefix(DragID.pinPrefix), let id = UUID(uuidString: String(item.dropFirst(DragID.pinPrefix.count))),
                       let p = store.library.pinned.first(where: { $0.id == id }), let s = p.url, let url = URL(string: s) {
                 // A pinned tile dropped on a space: save a copy there, the pin stays.
-                addLink(url, name: p.name, spaceID: sid, folder: folder); handled = true
+                placed(addLink(url, name: p.name, spaceID: sid, folder: folder, beside: spot))
             } else {
                 for line in item.split(whereSeparator: \.isNewline) {
-                    if let url = Browsers.normalizedURL(String(line)) { addLink(url, spaceID: sid, folder: folder); handled = true }
+                    if let url = Browsers.normalizedURL(String(line)) { placed(addLink(url, name: drop.names[item], spaceID: sid, folder: folder, beside: spot)) }
                 }
             }
         }
@@ -347,9 +366,9 @@ final class AppState: ObservableObject {
     }
 
     /// Drops on the pinned area: reorder tiles, pin a saved link (it stays in its space), or pin dragged URLs.
-    func handlePinDrop(_ items: [String], before: UUID?) -> Bool {
+    func handlePinDrop(_ drop: Dropped, before: UUID?) -> Bool {
         var handled = false
-        for item in items {
+        for item in drop.items {
             if item.hasPrefix(DragID.pinPrefix), let id = UUID(uuidString: String(item.dropFirst(DragID.pinPrefix.count))) {
                 movePin(id, before: before); handled = true
             } else if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))),
@@ -358,7 +377,7 @@ final class AppState: ObservableObject {
                 pin(url, name: node.name, before: before); handled = true
             } else {
                 for line in item.split(whereSeparator: \.isNewline) {
-                    if let url = Browsers.normalizedURL(String(line)) { pin(url, before: before); handled = true }
+                    if let url = Browsers.normalizedURL(String(line)) { pin(url, name: drop.names[item], before: before); handled = true }
                 }
             }
         }
@@ -526,6 +545,7 @@ enum DragID {
     /// Space buttons being reordered.
     static let spacePrefix = "powabar-space:"
     static func space(_ id: UUID) -> String { spacePrefix + id.uuidString }
+    static func isInternal(_ s: String) -> Bool { [prefix, pinPrefix, spacePrefix].contains(where: s.hasPrefix) }
     static func spaceID(_ s: String) -> UUID? {
         s.hasPrefix(spacePrefix) ? UUID(uuidString: String(s.dropFirst(spacePrefix.count))) : nil
     }
