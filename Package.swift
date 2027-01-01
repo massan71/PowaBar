@@ -10,6 +10,12 @@ let package = Package(
             path: "Sources/PowaBar",
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [.linkedFramework("Carbon")]
+        ),
+        .testTarget(
+            name: "PowaBarTests",
+            dependencies: ["PowaBar"],
+            path: "Tests/PowaBarTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
         )
     ]
 )
