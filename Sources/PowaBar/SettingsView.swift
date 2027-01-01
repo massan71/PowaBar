@@ -447,7 +447,7 @@ private struct NotionSettings: View {
                         }
                     }
                     Toggle("Open the new page in Notion", isOn: $openAfter)
-                    Text("⌘⌃M, the button at the top of the sidebar or a tab's menu save the page in front as a new Notion page, with its address and the text you selected. In a database, the address goes in its first URL column. Clips can be sent too, from their menu.")
+                    Text("⌘⌃M, the Notion icon at the top of the sidebar or a tab's menu save the page in front as a new Notion page, with its address and the text you selected. In a database, the address goes in its first URL column. Clips can be sent too, from their menu.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section(header: SectionLabel("Search", "magnifyingglass")) {
@@ -533,7 +533,7 @@ private struct ObsidianSettings: View {
                         }
                     }
                     Toggle("Open the note in Obsidian", isOn: $openAfter)
-                    Text("⌘⌃N, the pencil at the top of the sidebar or a tab's menu make a note about the page, with its address in the frontmatter (source:, like Obsidian Web Clipper). If the page already has a note, the selected text is added to it. Pages with a note show it under the search box, and their tabs get a note mark. The selected text is copied with ⌘C and the clipboard is put back.")
+                    Text("⌘⌃N, the Obsidian icon at the top of the sidebar or a tab's menu make a note about the page, with its address in the frontmatter (source:, like Obsidian Web Clipper). If the page already has a note, the selected text is added to it. Pages with a note show it under the search box, and their tabs get a note mark. The selected text is copied with ⌘C and the clipboard is put back.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section(header: SectionLabel("Search", "magnifyingglass")) {

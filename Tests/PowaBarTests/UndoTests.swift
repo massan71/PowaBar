@@ -3,7 +3,7 @@ import XCTest
 
 /// Uses a library of its own in a temporary folder, never the user's.
 final class UndoTests: XCTestCase {
-    private static let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PowaBarTests-\(UUID().uuidString)")
+    private static let dir = TestData.dir
     private static var state: AppState!
     private var state: AppState { Self.state }
 
@@ -13,10 +13,9 @@ final class UndoTests: XCTestCase {
     private let one = UUID(), two = UUID()
 
     override class func setUp() {
-        setenv("POWABAR_DATA_DIR", dir.path, 1)
+        _ = dir
         state = AppState()
     }
-    override class func tearDown() { try? FileManager.default.removeItem(at: dir) }
 
     override func setUpWithError() throws {
         guard state.store.fileURL.path.hasPrefix(Self.dir.path), state.clips.fileURL.path.hasPrefix(Self.dir.path) else {

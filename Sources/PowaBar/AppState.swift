@@ -20,7 +20,7 @@ final class AppState: ObservableObject {
     let undo = UndoHistory()
     let clips = ClipStore(watch: true)
     let clipHistory = ClipHistory()
-    let notion = Notion()
+    let notion: Notion
     let updates = UpdateCheck()
     /// Items picked with ⌘-click and ⇧-click in the sidebar.
     @Published var selection: Set<UUID> = []
@@ -54,6 +54,8 @@ final class AppState: ObservableObject {
     private var cleanUpWindow: NSWindow?
     private var rulesWindows: [UUID: NSWindow] = [:]
     private var bag: Set<AnyCancellable> = []
+
+    init(notion: Notion = Notion()) { self.notion = notion }
 
     func start() {
         _ = sidebar
@@ -651,6 +653,11 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    func openObsidian() {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "md.obsidian") else { return }
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// From a tab's menu: no selection to quote (the tab may not be in front).

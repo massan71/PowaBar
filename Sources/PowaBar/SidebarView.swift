@@ -66,6 +66,8 @@ struct SidebarView: View {
             }
             ResizeHandle()
         }
+        // Takes the panel's width whatever the content would like, or the round corners end up outside the window.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .padding(side == "left" ? .trailing : .leading, shape.reach)
         .background(background)
         // Clipped to half its width by the shape; none where the sidebar meets the browser.
@@ -87,20 +89,35 @@ struct SidebarView: View {
             Menu {
                 if let space { SpaceMenu(space: space) }
             } label: {
-                Text(space?.name ?? "").font(.system(size: 14, weight: .semibold))
+                Text(space?.name ?? "").font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 2) {
+                if obsidian.isReady {
+                    ConnectedAppButton(help: "Obsidian: note on this page, with the selected text (⌘⌃N)") {
+                        AppIcon(bundleID: "md.obsidian")
+                    } action: { state.noteOnFrontmostPage() } menu: {
+                        Button("Note on This Page  ⌘⌃N") { state.noteOnFrontmostPage() }
+                        Button("Open Obsidian") { state.openObsidian() }
+                    }
+                }
+                if notion.isConnected {
+                    ConnectedAppButton(help: "Notion: save this page, with the selected text (⌘⌃M)") {
+                        if Browsers.icon("notion.id") != nil { AppIcon(bundleID: "notion.id") } else { Favicon(url: "https://www.notion.so", size: 17) }
+                    } action: { state.saveFrontmostToNotion() } menu: {
+                        Button("Save This Page  ⌘⌃M") { state.saveFrontmostToNotion() }
+                        Button("Open Notion") { state.notion.open("https://www.notion.so") }
+                        Divider()
+                        Text("Saves in: \(notion.target?.title ?? "not chosen yet")")
+                        Button("Choose Where…") { state.openSettings() }
+                    }
+                }
+                IconButton(symbol: "magnifyingglass", help: "Command panel (⌘⌃K)") { state.command.show() }
+                IconButton(symbol: "gearshape", help: "Settings") { state.openSettings() }
+            }
             .fixedSize()
-            Spacer()
-            if obsidian.isReady {
-                IconButton(symbol: "square.and.pencil", help: "Note in Obsidian on this page, with the selected text (⌘⌃N)") { state.noteOnFrontmostPage() }
-            }
-            if notion.isReady {
-                IconButton(symbol: "square.and.arrow.up", help: "Save this page to Notion, with the selected text (⌘⌃M)") { state.saveFrontmostToNotion() }
-            }
-            IconButton(symbol: "magnifyingglass", help: "Command panel (⌘⌃K)") { state.command.show() }
-            IconButton(symbol: "gearshape", help: "Settings") { state.openSettings() }
         }
         .padding(.horizontal, 12)
         .padding(.top, 12)
@@ -611,6 +628,29 @@ struct IconButton: View {
         .foregroundStyle(.secondary)
         .onHover { hover = $0 }
         .help(help)
+    }
+}
+
+/// A connected app at the top of the sidebar, under its own icon: click for its main action, right-click for more.
+struct ConnectedAppButton<Icon: View, Items: View>: View {
+    let help: String
+    @ViewBuilder let icon: Icon
+    let action: () -> Void
+    @ViewBuilder let menu: Items
+    @Local private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            icon
+                .frame(width: 18, height: 18)
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hover ? Color.primary.opacity(0.08) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(help)
+        .contextMenu { menu }
     }
 }
 
