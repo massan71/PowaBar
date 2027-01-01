@@ -23,6 +23,8 @@ final class AppState: ObservableObject {
     @Published var sidebarAttached = false
     /// Attached with its edge against the browser window (not laid over it for lack of room).
     @Published var sidebarJoined = false
+    /// While the browser window moves: how far the sidebar goes on underneath it.
+    @Published var sidebarUnder: CGFloat = 0
     /// Corner radius of the browser window, measured with its toolbar colour. 16 is the standard one.
     @Published var windowRadius: CGFloat = 16
     /// Colour of the attached browser's toolbar (needs Screen Recording); nil = use the system material.

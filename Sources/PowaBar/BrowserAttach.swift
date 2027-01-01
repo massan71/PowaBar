@@ -23,9 +23,13 @@ final class BrowserAttach {
     /// The browser is the app in front (or one of our own windows over it is).
     private var inFront = false
     private var behindTicks = 0
-    /// Following the window frame by frame while the mouse button is down in the browser.
+    /// Following the window frame by frame: while the mouse button is down in the browser, or it moves by itself.
     private var followLink: CADisplayLink?
     private var followed: CGWindowID = 0
+    private var lastMove = Date.distantPast
+    private var moving = false
+    /// The browser frame the sidebar was last put beside.
+    private var placedBeside: NSRect?
     private var mouseMonitor: Any?
 
     /// A browser to sit beside is in front.
@@ -197,8 +201,12 @@ final class BrowserAttach {
             lastWin = nil; state.sidebar.detach(); return
         }
         if lastWin == nil { Self.log("window \(win.frame) ax=\(win.ax != nil) collapsed=\(state.sidebar.collapsed)") }
+        let movedByItself = inFront && state.sidebar.isAttached && lastWin != nil
+            && win.frame != lastWin?.frame && win.frame != placedBeside
         lastWin = win
         guard let screen = screen(for: win.frame) else { return }
+        // Tiling, shortcuts, window managers: no press in the browser, but it moves all the same.
+        if movedByItself, !win.fullScreen, startFollowing(pressed: false) { return }
         if win.fullScreen || win.frame.equalTo(screen.frame) { state.sidebar.detach(); return }
         if state.sidebar.collapsed { return }
 
@@ -239,43 +247,55 @@ final class BrowserAttach {
             side = NSRect(x: frame.maxX + gap, y: frame.minY, width: w, height: frame.height)
             if side.maxX > screen.frame.maxX + 2 { side.origin.x = frame.maxX - w; joined = false }  // no room: overlay
         }
-        side = side.integral
-        if joined {
-            // Reach around the window's corners; what lies over the page is transparent and lets clicks through.
-            side.size.width += state.windowRadius
-            if Prefs.side == .right { side.origin.x -= state.windowRadius }
-        }
-        state.sidebar.attach(to: side, joined: joined, above: id)
+        placedBeside = frame
+        state.sidebar.attach(to: side.integral, joined: joined, depth: id.map { .above($0) } ?? .floating)
     }
 
     // MARK: Following
 
     /// A press in the browser may start moving or resizing its window: stay on it frame by frame until release.
-    private func startFollowing() {
+    @discardableResult
+    private func startFollowing(pressed: Bool = true) -> Bool {
         guard followLink == nil, inFront, let app = target, let win = lastWin, state.sidebar.isAttached,
-              win.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation),
-              let id = Self.windowID(app, win.frame), let view = state.sidebar.panel.contentView else { return }
+              !pressed || win.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation),
+              let id = Self.windowID(app, win.frame), let view = state.sidebar.panel.contentView else { return false }
         followed = id
+        moving = false
+        lastMove = pressed ? .distantPast : Date()
+        if !pressed { placeUnder(win.frame) }
         let link = view.displayLink(target: self, selector: #selector(follow))
         link.add(to: .main, forMode: .common)
         followLink = link
+        return true
     }
 
     private func stopFollowing() {
         followLink?.invalidate()
         followLink = nil
+        moving = false
     }
 
     @objc private func follow(_ link: CADisplayLink) {
-        guard NSEvent.pressedMouseButtons & 1 != 0, target != nil, state.sidebar.isAttached,
-              let frame = Self.bounds(of: followed) else {
+        // Until release, and until the window has come to rest (it may still be animating).
+        let busy = NSEvent.pressedMouseButtons & 1 != 0 || Date().timeIntervalSince(lastMove) < 0.25
+        guard busy, target != nil, state.sidebar.isAttached, let frame = Self.bounds(of: followed) else {
             stopFollowing()
             tick()
             return
         }
-        guard frame != lastWin?.frame, let screen = screen(for: frame) else { return }
+        guard frame != lastWin?.frame else { return }
         lastWin = Win(frame: frame, ax: lastWin?.ax, fullScreen: false)
-        place(beside: frame, on: screen)
+        lastMove = Date()
+        placeUnder(frame)
+    }
+
+    /// Beside the window and on underneath it, whatever the room: nothing opens up between the two while it moves.
+    private func placeUnder(_ frame: NSRect) {
+        if !moving { moving = true; Self.log("following window \(followed)") }
+        placedBeside = frame
+        let x = Prefs.side == .left ? frame.minX - width : frame.maxX
+        state.sidebar.attach(to: NSRect(x: x, y: frame.minY, width: width, height: frame.height).integral,
+                             joined: false, depth: .below(followed))
     }
 
     private static func bounds(of id: CGWindowID) -> NSRect? {

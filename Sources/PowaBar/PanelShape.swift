@@ -12,9 +12,11 @@ struct PanelShape: Shape, Equatable {
     var inner: Inner = .round
     /// The sidebar is on the left of the browser.
     var onLeft = true
+    /// How far a straight edge goes on underneath the browser window while that moves.
+    var under: CGFloat = 0
 
-    /// How far the panel reaches over the browser window to fill the notches at its corners.
-    var reach: CGFloat { inner == .joined ? radius : 0 }
+    /// How far the panel reaches past the browser window's edge: over it, to fill the notches at its corners, or under it.
+    var reach: CGFloat { inner == .joined ? radius : under }
 
     func path(in rect: CGRect) -> Path {
         guard inner != .round else { return Path(roundedRect: rect, cornerRadius: radius, style: .continuous) }

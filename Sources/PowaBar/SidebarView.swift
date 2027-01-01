@@ -24,7 +24,8 @@ struct SidebarView: View {
 
     private var shape: PanelShape {
         guard state.sidebarAttached else { return PanelShape(radius: 12) }
-        return PanelShape(radius: state.windowRadius, inner: state.sidebarJoined ? .joined : .straight, onLeft: side == "left")
+        return PanelShape(radius: state.windowRadius, inner: state.sidebarJoined ? .joined : .straight,
+                          onLeft: side == "left", under: state.sidebarUnder)
     }
     /// Attached it uses the window-chrome material so it reads as part of the browser window; floating it keeps the space tint.
     @ViewBuilder private var background: some View {

@@ -138,43 +138,74 @@ final class SidebarController: NSObject {
         guard let scr = screen ?? screenUnderPointer() else { return }
         isAttached = false
         state.sidebarJoined = false
+        state.sidebarUnder = 0
         panel.hasShadow = true
-        setDepth(above: nil)
+        setDepth(.floating)
         present(targetFrame(on: scr), viaMouse: viaMouse)
     }
 
     /// Attach mode: place the sidebar next to the browser window (no animation once attached).
-    /// `joined`: the frame reaches over the window by its corner radius. `above`: the browser is behind other
-    /// apps, and the sidebar goes right above this window of it instead of floating over everything.
-    func attach(to frame: NSRect, joined: Bool, above window: CGWindowID? = nil) {
+    /// `body` is the sidebar itself; the panel also reaches past the browser's edge, see PanelShape.
+    func attach(to body: NSRect, joined: Bool, depth: Depth = .floating) {
+        var under: CGFloat = 0
+        if case .below = depth { under = Self.underReach }
         if state.sidebarJoined != joined { state.sidebarJoined = joined }
+        if state.sidebarUnder != under { state.sidebarUnder = under }
         // A shadow would draw a line along the page.
-        if panel.hasShadow == joined { panel.hasShadow = !joined }
+        let shadow = !joined && under == 0
+        if panel.hasShadow != shadow { panel.hasShadow = shadow }
+        var frame = body
+        let reach = joined ? state.windowRadius : under
+        frame.size.width += reach
+        if Prefs.side == .right { frame.origin.x -= reach }
+        // Under the browser before growing, over it only after shrinking: the extra part never covers the page.
+        if under > 0 { setDepth(depth) }
         if isVisible && isAttached {
             if panel.frame != frame { panel.setFrame(frame, display: true) }
         } else {
             isAttached = true
             present(frame, viaMouse: false, takeFocus: false)
         }
-        setDepth(above: window)
+        setDepth(depth)
     }
 
-    /// The sidebar without the part that reaches around the browser's corners.
+    /// Where the attached sidebar sits among the windows.
+    enum Depth: Equatable {
+        case floating
+        /// Right above this window of a browser that is behind other apps.
+        case above(CGWindowID)
+        /// Under this window, while it moves: the two apps' windows never move in the same instant, and this
+        /// way the sidebar shows in between, not the desktop.
+        case below(CGWindowID)
+    }
+    private var depth = Depth.floating
+    static let underReach: CGFloat = 240
+
+    /// The sidebar without the part that reaches past the browser's edge.
     var bodyFrame: NSRect {
         var f = panel.frame
-        guard isAttached, state.sidebarJoined else { return f }
-        f.size.width -= state.windowRadius
-        if Prefs.side == .right { f.origin.x += state.windowRadius }
+        guard isAttached else { return f }
+        let reach = state.sidebarJoined ? state.windowRadius : state.sidebarUnder
+        f.size.width -= reach
+        if Prefs.side == .right { f.origin.x += reach }
         return f
     }
 
-    private func setDepth(above window: CGWindowID?) {
-        if let window {
-            if panel.level != .normal { panel.level = .normal }
-            panel.order(.above, relativeTo: Int(window))
-        } else if panel.level != .floating {
+    private func setDepth(_ new: Depth) {
+        let changed = new != depth
+        depth = new
+        switch new {
+        case .floating:
+            guard changed else { return }
             panel.level = .floating
             panel.orderFrontRegardless()
+        case .above(let window):
+            if changed { panel.level = .normal }
+            panel.order(.above, relativeTo: Int(window))
+        case .below(let window):
+            guard changed else { return }
+            panel.level = .normal
+            panel.order(.below, relativeTo: Int(window))
         }
     }
 

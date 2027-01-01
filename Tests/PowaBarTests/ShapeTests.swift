@@ -15,6 +15,14 @@ final class ShapeTests: XCTestCase {
         XCTAssertFalse(p.contains(CGPoint(x: 310, y: 250)), "the page stays uncovered")
     }
 
+    func testGoesOnUnderTheBrowserWhileItMoves() {
+        let shape = PanelShape(radius: 16, inner: .straight, under: 240)
+        XCTAssertEqual(shape.reach, 240)
+        let p = shape.path(in: CGRect(x: 0, y: 0, width: 540, height: 500))
+        XCTAssertFalse(p.contains(CGPoint(x: 0.5, y: 0.5)))
+        for y in [1.0, 250, 499] { XCTAssertTrue(p.contains(CGPoint(x: 539, y: y))) }
+    }
+
     func testRightSideIsMirrored() {
         let p = PanelShape(radius: 16, inner: .joined, onLeft: false).path(in: frame)
         XCTAssertFalse(p.contains(CGPoint(x: 315.5, y: 0.5)))
