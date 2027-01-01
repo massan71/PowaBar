@@ -1,7 +1,8 @@
 import AppKit
 import ScreenCaptureKit
 
-/// Reads the colour of a browser window's top edge (Safari tints it per page, Chrome uses its theme)
+/// Reads the colour of a browser window's top edge, and how round its corners are,
+/// (Safari tints it per page, Chrome uses its theme)
 /// so the attached sidebar can wear exactly the same colour. Needs Screen Recording; it only grabs a
 /// thin strip of the browser's own window, never the screen.
 @MainActor
@@ -20,7 +21,7 @@ enum ToolbarColor {
     }
 
     /// `cgFrame` is in window-server coordinates (top-left origin), like SCWindow.frame.
-    static func sample(pid: pid_t, cgFrame: CGRect) async -> NSColor? {
+    static func sample(pid: pid_t, cgFrame: CGRect, leftCorner: Bool) async -> (color: NSColor?, radius: CGFloat?)? {
         guard hasAccess else {
             if !loggedNoAccess { loggedNoAccess = true; BrowserAttach.log("toolbar colour: no Screen Recording access") }
             return nil
@@ -36,20 +37,36 @@ enum ToolbarColor {
             }
             guard let win = candidates.min(by: { distance($0) < distance($1) }) else { return nil }
 
-            let strip: CGFloat = 12
+            let strip: CGFloat = 40
             let config = SCStreamConfiguration()
             config.sourceRect = CGRect(x: 0, y: 0, width: win.frame.width, height: strip)
             config.width = Int(win.frame.width)
             config.height = Int(strip)
             config.showsCursor = false
+            config.backgroundColor = .clear
             config.ignoreShadowsSingleWindow = true
             let image = try await SCScreenshotManager.captureImage(
                 contentFilter: SCContentFilter(desktopIndependentWindow: win), configuration: config)
-            return dominantColor(image, row: 5)
+            return (dominantColor(image, row: 5), cornerRadius(image, left: leftCorner))
         } catch {
             BrowserAttach.log("toolbar colour: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    /// Radius of a top corner, from how much of it is transparent: a round corner leaves (1 - π/4)·r² uncovered.
+    static func cornerRadius(_ image: CGImage, left: Bool) -> CGFloat? {
+        let n = min(image.height, 40)
+        guard image.width >= n * 2, n > 0,
+              let corner = image.cropping(to: CGRect(x: left ? 0 : image.width - n, y: 0, width: n, height: n)) else { return nil }
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        guard let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(corner, in: CGRect(x: 0, y: 0, width: n, height: n))
+        let missing = stride(from: 3, to: px.count, by: 4).reduce(0.0) { $0 + 1 - Double(px[$1]) / 255 }
+        let r = (missing / (1 - .pi / 4)).squareRoot().rounded()
+        return (6...30).contains(r) ? r : nil
     }
 
     /// Most common colour along one row, skipping the rounded corners and the traffic lights.

@@ -21,6 +21,10 @@ final class AppState: ObservableObject {
     @Published var attachedBrowserID: String?
     /// The sidebar is currently glued to a browser window (drives the native look).
     @Published var sidebarAttached = false
+    /// Attached with its edge against the browser window (not laid over it for lack of room).
+    @Published var sidebarJoined = false
+    /// Corner radius of the browser window, measured with its toolbar colour. 16 is the standard one.
+    @Published var windowRadius: CGFloat = 16
     /// Colour of the attached browser's toolbar (needs Screen Recording); nil = use the system material.
     @Published private(set) var toolbarColor: NSColor?
     private(set) var toolbarColorSource: pid_t?

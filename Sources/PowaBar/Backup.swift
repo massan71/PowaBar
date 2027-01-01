@@ -43,7 +43,7 @@ final class BackupManager: ObservableObject {
     /// Settings that follow the user to another Mac. Sidebar width and side, the current space and
     /// permission/first-run flags stay on each Mac.
     static let syncedSettings = [
-        "aiModel", "aiShareCurrentPage", "attachBrowser", "attachMakeRoom", "attachMode", "autoHide",
+        "aiModel", "aiShareCurrentPage", "attachBrowser", "attachMakeRoom", "attachMode", "attachSticky", "autoHide",
         "defaultBrowser", "edgeDelay", "edgeTrigger", "hideOnOutsideClick", "liveTabs", "matchBrowserColor",
         "searchSuggestions", "searchURL", "tabsExpanded",
     ]

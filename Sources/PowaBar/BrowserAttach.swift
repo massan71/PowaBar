@@ -4,7 +4,8 @@ import ServiceManagement
 import os.log
 
 /// Attach mode: while a browser is frontmost, the sidebar sits glued to the side of its window
-/// (like Arc), follows it when it moves or resizes, and goes away when another app comes forward.
+/// (like Arc), follows it when it moves or resizes, and stays beside it, behind the other windows,
+/// when another app comes forward (or goes away, if the user prefers).
 ///
 /// With Accessibility access the browser window is also nudged over so the sidebar never covers
 /// the page; without it the sidebar follows the window read-only (via the window server).
@@ -19,7 +20,16 @@ final class BrowserAttach {
     private var lastColorSample = Date.distantPast
     private var sampling = false
 
-    var hasTarget: Bool { target != nil }
+    /// The browser is the app in front (or one of our own windows over it is).
+    private var inFront = false
+    private var behindTicks = 0
+    /// Following the window frame by frame while the mouse button is down in the browser.
+    private var followLink: CADisplayLink?
+    private var followed: CGWindowID = 0
+    private var mouseMonitor: Any?
+
+    /// A browser to sit beside is in front.
+    var hasTarget: Bool { target != nil && inFront }
 
     init(state: AppState) { self.state = state }
 
@@ -45,6 +55,11 @@ final class BrowserAttach {
             if !Prefs.attachMode && self.target != nil { self.stop() }
             if Prefs.attachMode && self.target == nil { self.frontmostChanged(NSWorkspace.shared.frontmostApplication) }
         }
+        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.behindTicks = 0
+            self?.tick()
+        }
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in self?.startFollowing() }
         if Prefs.attachMode { firstRunSetup() }
         frontmostChanged(NSWorkspace.shared.frontmostApplication)
     }
@@ -94,12 +109,18 @@ final class BrowserAttach {
         // Our own alerts and settings window: keep whatever is showing.
         if app?.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
         guard let app, isCandidate(app) else {
-            if target != nil { Self.log("detach: \(app?.bundleIdentifier ?? "nil") is frontmost") }
-            stop(); return
+            if target != nil { Self.log("\(app?.bundleIdentifier ?? "nil") is frontmost") }
+            if Prefs.attachSticky, target != nil {
+                inFront = false
+                behindTicks = 0
+                tick()
+            } else { stop() }
+            return
         }
         Self.log("target \(app.bundleIdentifier ?? "?") ax=\(Self.isTrusted)")
         let changed = target?.processIdentifier != app.processIdentifier
         target = app
+        inFront = true
         state.attachedBrowserID = app.bundleIdentifier
         if timer == nil {
             let t = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.tick() }
@@ -114,7 +135,9 @@ final class BrowserAttach {
     func stop() {
         timer?.invalidate()
         timer = nil
+        stopFollowing()
         target = nil
+        inFront = false
         lastWin = nil
         state.attachedBrowserID = nil
         state.sidebar.detach()
@@ -160,7 +183,15 @@ final class BrowserAttach {
     }
 
     func tick() {
-        guard Prefs.attachMode, let app = target else { return }
+        guard Prefs.attachMode, let app = target, followLink == nil else { return }
+        if !inFront {
+            guard Prefs.attachSticky else { stop(); return }
+            // Brought up by hand over another app: leave it there until it is put away.
+            if state.sidebar.isVisible && !state.sidebar.isAttached { return }
+            // Nobody is moving a window behind others: look a few times a second only.
+            behindTicks += 1
+            guard behindTicks % 4 == 1 else { return }
+        }
         guard let win = frontWindow(app) else {
             if lastWin != nil || state.sidebar.isAttached { Self.log("no window for \(app.bundleIdentifier ?? "?")") }
             lastWin = nil; state.sidebar.detach(); return
@@ -173,10 +204,13 @@ final class BrowserAttach {
 
         let w = width, gap = Self.gap
         let vf = screen.visibleFrame
+        // Behind other apps: gone with its window when that is hidden or on another desktop.
+        let id = inFront ? nil : Self.windowID(app, win.frame)
+        if !inFront && id == nil { state.sidebar.detach(); return }
         var frame = win.frame
 
         // Make room so the sidebar does not cover the page (only when the user is not dragging).
-        if Prefs.attachMakeRoom, let ax = win.ax, NSEvent.pressedMouseButtons == 0 {
+        if inFront, Prefs.attachMakeRoom, let ax = win.ax, NSEvent.pressedMouseButtons == 0 {
             var wanted = frame
             // Overlapping, or a few points short of the screen edge: snap so the sidebar meets the edge exactly.
             let snap: CGFloat = 24
@@ -190,16 +224,82 @@ final class BrowserAttach {
             if wanted != frame, Self.setFrame(ax, wanted) { frame = wanted }
         }
 
+        place(beside: frame, on: screen, above: id)
+        if inFront { sampleToolbarColor(app: app, frame: frame) }
+    }
+
+    private func place(beside frame: NSRect, on screen: NSScreen, above id: CGWindowID? = nil) {
+        let w = width, gap = Self.gap
+        var joined = true
         var side: NSRect
         if Prefs.side == .left {
             side = NSRect(x: frame.minX - w - gap, y: frame.minY, width: w, height: frame.height)
-            if side.minX < screen.frame.minX - 2 { side.origin.x = frame.minX }          // no room: overlay
+            if side.minX < screen.frame.minX - 2 { side.origin.x = frame.minX; joined = false }      // no room: overlay
         } else {
             side = NSRect(x: frame.maxX + gap, y: frame.minY, width: w, height: frame.height)
-            if side.maxX > screen.frame.maxX + 2 { side.origin.x = frame.maxX - w }      // no room: overlay
+            if side.maxX > screen.frame.maxX + 2 { side.origin.x = frame.maxX - w; joined = false }  // no room: overlay
         }
-        state.sidebar.attach(to: side.integral)
-        sampleToolbarColor(app: app, frame: frame)
+        side = side.integral
+        if joined {
+            // Reach around the window's corners; what lies over the page is transparent and lets clicks through.
+            side.size.width += state.windowRadius
+            if Prefs.side == .right { side.origin.x -= state.windowRadius }
+        }
+        state.sidebar.attach(to: side, joined: joined, above: id)
+    }
+
+    // MARK: Following
+
+    /// A press in the browser may start moving or resizing its window: stay on it frame by frame until release.
+    private func startFollowing() {
+        guard followLink == nil, inFront, let app = target, let win = lastWin, state.sidebar.isAttached,
+              win.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation),
+              let id = Self.windowID(app, win.frame), let view = state.sidebar.panel.contentView else { return }
+        followed = id
+        let link = view.displayLink(target: self, selector: #selector(follow))
+        link.add(to: .main, forMode: .common)
+        followLink = link
+    }
+
+    private func stopFollowing() {
+        followLink?.invalidate()
+        followLink = nil
+    }
+
+    @objc private func follow(_ link: CADisplayLink) {
+        guard NSEvent.pressedMouseButtons & 1 != 0, target != nil, state.sidebar.isAttached,
+              let frame = Self.bounds(of: followed) else {
+            stopFollowing()
+            tick()
+            return
+        }
+        guard frame != lastWin?.frame, let screen = screen(for: frame) else { return }
+        lastWin = Win(frame: frame, ax: lastWin?.ax, fullScreen: false)
+        place(beside: frame, on: screen)
+    }
+
+    private static func bounds(of id: CGWindowID) -> NSRect? {
+        var ptr: UnsafeRawPointer? = UnsafeRawPointer(bitPattern: UInt(id))
+        guard let ids = CFArrayCreate(nil, &ptr, 1, nil),
+              let info = (CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]])?.first,
+              let b = info[kCGWindowBounds as String] as? [String: Any],
+              let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return nil }
+        return flip(r)
+    }
+
+    /// The window server's id of an app's window on the current desktop.
+    private static func windowID(_ app: NSRunningApplication, _ frame: NSRect) -> CGWindowID? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for info in list where (info[kCGWindowOwnerPID as String] as? pid_t) == app.processIdentifier
+            && (info[kCGWindowLayer as String] as? Int) == 0 {
+            guard let b = info[kCGWindowBounds as String] as? [String: Any],
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+            let f = flip(r)
+            if abs(f.minX - frame.minX) < 2, abs(f.minY - frame.minY) < 2, abs(f.width - frame.width) < 2, abs(f.height - frame.height) < 2 {
+                return info[kCGWindowNumber as String] as? CGWindowID
+            }
+        }
+        return nil
     }
 
     /// About once a second (and right away for a new window) pick up the browser's toolbar colour.
@@ -212,11 +312,16 @@ final class BrowserAttach {
         let pid = app.processIdentifier
         let cg = CGRect(x: frame.minX, y: Self.primaryHeight - frame.maxY, width: frame.width, height: frame.height)
         Task { @MainActor [weak self] in
-            let color = await ToolbarColor.sample(pid: pid, cgFrame: cg)
+            let look = await ToolbarColor.sample(pid: pid, cgFrame: cg, leftCorner: Prefs.side == .left)
             guard let self else { return }
             self.sampling = false
-            guard let color, self.target?.processIdentifier == pid else { return }
-            self.state.setToolbarColor(color, from: pid)
+            guard let look, self.target?.processIdentifier == pid else { return }
+            if let r = look.radius, r != self.state.windowRadius {
+                Self.log("window corner radius \(r)")
+                self.state.windowRadius = r
+                self.tick()
+            }
+            if let color = look.color { self.state.setToolbarColor(color, from: pid) }
         }
     }
 

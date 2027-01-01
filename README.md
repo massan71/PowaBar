@@ -10,7 +10,7 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 
 ## Features
 
-- **Attached to your browser, like Arc** – while a browser is in front, the sidebar sits beside its window, follows it as it moves or resizes, and nudges the window over so the page is never covered. It wears the browser's own toolbar colour (Safari's per-page tint, Chrome's theme), so the two read as one window. ⌘⇧Space puts it away and gives the space back. Starts with your Mac and stays invisible until a browser comes forward.
+- **Attached to your browser, like Arc** – while a browser is in front, the sidebar sits beside its window, joined to its edge around the round corners, follows it as it moves or resizes, stays beside it when another app comes forward (can be turned off), and nudges the window over so the page is never covered. It wears the browser's own toolbar colour (Safari's per-page tint, Chrome's theme), so the two read as one window. ⌘⇧Space puts it away and gives the space back. Starts with your Mac and stays invisible until a browser comes forward.
 - **Or on the screen edge** – the classic mode (Settings › General): appears when the pointer touches the edge or with ⌘⇧Space.
 - **Pinned pages** – tiles at the top of the sidebar, four per row and the same in every space, like Arc's favourites. Click switches to the page's tab when it is open (or opens it); drag tiles to reorder, drop links or tabs to pin, ⌘⌃P pins the page in front.
 - **Live pinned tiles** – each pinned service is checked every minute: a green or red dot shows whether services on your local network (Home Assistant, Proxmox, NAS, router…) are up, and public sites get a red dot when they stop answering. Unread counts from the tab title ("Inbox (3)", "(5) Home") show as a badge.

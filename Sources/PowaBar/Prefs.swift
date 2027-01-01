@@ -12,6 +12,8 @@ enum Prefs {
     static var attachMode: Bool { d.object(forKey: "attachMode") as? Bool ?? true }
     static var attachBrowser: String { d.string(forKey: "attachBrowser") ?? "" }
     static var matchBrowserColor: Bool { d.object(forKey: "matchBrowserColor") as? Bool ?? true }
+    /// Attached: stay beside the browser window when another app is in front.
+    static var attachSticky: Bool { d.object(forKey: "attachSticky") as? Bool ?? true }
     static var attachMakeRoom: Bool { d.object(forKey: "attachMakeRoom") as? Bool ?? true }
     static var edgeTrigger: Bool { d.object(forKey: "edgeTrigger") as? Bool ?? true }
     static var edgeDelay: Double { d.object(forKey: "edgeDelay") as? Double ?? 0.15 }

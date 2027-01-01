@@ -22,21 +22,18 @@ struct SidebarView: View {
     }
     private var accent: Color { Color(hex: space?.colorHex ?? "#7C5CFF") }
 
-    /// Attached: the same corners as the browser window, also where the two meet (its corners are round there too).
-    private var corners: VisualEffect.Corners { .all(state.sidebarAttached ? VisualEffect.windowRadius : 12) }
-    private var shape: UnevenRoundedRectangle {
-        let c = corners
-        return UnevenRoundedRectangle(topLeadingRadius: c.tl, bottomLeadingRadius: c.bl,
-                                      bottomTrailingRadius: c.br, topTrailingRadius: c.tr, style: .continuous)
+    private var shape: PanelShape {
+        guard state.sidebarAttached else { return PanelShape(radius: 12) }
+        return PanelShape(radius: state.windowRadius, inner: state.sidebarJoined ? .joined : .straight, onLeft: side == "left")
     }
     /// Attached it uses the window-chrome material so it reads as part of the browser window; floating it keeps the space tint.
     @ViewBuilder private var background: some View {
         if state.sidebarAttached, let c = state.toolbarColor {
             Color(nsColor: c).animation(.easeInOut(duration: 0.25), value: c)
         } else if state.sidebarAttached {
-            VisualEffect(material: .titlebar, corners: corners)
+            VisualEffect(material: .titlebar, shape: shape)
         } else {
-            VisualEffect(material: .sidebar, corners: corners).overlay(accent.opacity(0.06))
+            VisualEffect(material: .sidebar, shape: shape).overlay(accent.opacity(0.06))
         }
     }
 
@@ -65,9 +62,13 @@ struct SidebarView: View {
             }
             ResizeHandle()
         }
+        .padding(side == "left" ? .trailing : .leading, shape.reach)
         .background(background)
+        // Clipped to half its width by the shape; none where the sidebar meets the browser.
+        .overlay(shape.stroke(Color.primary.opacity(state.sidebarAttached ? 0.12 : 0.1), lineWidth: state.sidebarAttached ? 1 : 2)
+            .mask(Rectangle().padding(side == "left" ? .trailing : .leading, shape.reach > 0 ? shape.reach + 2 : 0))
+            .allowsHitTesting(false))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(state.sidebarAttached ? 0.12 : 0.1), lineWidth: state.sidebarAttached ? 0.5 : 1))
         .tint(accent)
         .onExitCommand { state.sidebar.escape() }
     }
@@ -585,23 +586,14 @@ struct AppIcon: View {
 }
 
 struct VisualEffect: NSViewRepresentable {
-    /// Corner radii (top-leading, bottom-leading, bottom-trailing, top-trailing).
-    struct Corners: Equatable {
-        var tl: CGFloat, bl: CGFloat, br: CGFloat, tr: CGFloat
-        static func all(_ r: CGFloat) -> Corners { Corners(tl: r, bl: r, br: r, tr: r) }
-        var maxRadius: CGFloat { max(tl, bl, br, tr) }
-    }
-    /// Corner radius of a standard macOS window with a toolbar (measured on Chrome/Safari).
-    static let windowRadius: CGFloat = 16
-
     var material: NSVisualEffectView.Material = .sidebar
-    var corners: Corners = .all(12)
+    var shape = PanelShape(radius: 12)
 
     init(material: NSVisualEffectView.Material = .sidebar, radius: CGFloat = 12) {
-        self.material = material; self.corners = .all(radius)
+        self.init(material: material, shape: PanelShape(radius: radius))
     }
-    init(material: NSVisualEffectView.Material, corners: Corners) {
-        self.material = material; self.corners = corners
+    init(material: NSVisualEffectView.Material, shape: PanelShape) {
+        self.material = material; self.shape = shape
     }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -614,40 +606,14 @@ struct VisualEffect: NSViewRepresentable {
 
     func updateNSView(_ v: NSVisualEffectView, context: Context) {
         if v.material != material { v.material = material }
-        if context.coordinator.corners != corners {
-            context.coordinator.corners = corners
-            v.maskImage = Self.mask(corners)
+        if context.coordinator.shape != shape {
+            context.coordinator.shape = shape
+            v.maskImage = shape.mask
         }
     }
 
-    final class Coordinator { var corners: Corners? }
+    final class Coordinator { var shape: PanelShape? }
     func makeCoordinator() -> Coordinator { Coordinator() }
-
-    /// Stretchable mask: SwiftUI's clipShape does not clip an NSVisualEffectView's blur.
-    static func mask(_ c: Corners) -> NSImage {
-        let r = max(c.maxRadius, 1)
-        let side = r * 2 + 1
-        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            NSColor.black.setFill()
-            // y is up: "top" corners are at maxY.
-            let p = NSBezierPath()
-            p.move(to: NSPoint(x: rect.minX + c.bl, y: rect.minY))
-            p.line(to: NSPoint(x: rect.maxX - c.br, y: rect.minY))
-            p.appendArc(withCenter: NSPoint(x: rect.maxX - c.br, y: rect.minY + c.br), radius: c.br, startAngle: 270, endAngle: 360)
-            p.line(to: NSPoint(x: rect.maxX, y: rect.maxY - c.tr))
-            p.appendArc(withCenter: NSPoint(x: rect.maxX - c.tr, y: rect.maxY - c.tr), radius: c.tr, startAngle: 0, endAngle: 90)
-            p.line(to: NSPoint(x: rect.minX + c.tl, y: rect.maxY))
-            p.appendArc(withCenter: NSPoint(x: rect.minX + c.tl, y: rect.maxY - c.tl), radius: c.tl, startAngle: 90, endAngle: 180)
-            p.line(to: NSPoint(x: rect.minX, y: rect.minY + c.bl))
-            p.appendArc(withCenter: NSPoint(x: rect.minX + c.bl, y: rect.minY + c.bl), radius: c.bl, startAngle: 180, endAngle: 270)
-            p.close()
-            p.fill()
-            return true
-        }
-        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
-        img.resizingMode = .stretch
-        return img
-    }
 }
 
 extension Color {

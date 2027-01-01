@@ -118,8 +118,11 @@ final class SidebarController: NSObject {
             state.attach.collapseChanged()
             return
         }
-        isVisible ? hide() : show(viaMouse: false)
+        isVisible && !isBehind ? hide() : show(viaMouse: false)
     }
+
+    /// Beside a browser that is behind another app: the shortcut and the screen edge still bring up the floating sidebar.
+    private var isBehind: Bool { isAttached && !state.attach.hasTarget }
 
     func escape() {
         if isAttached { return }
@@ -134,17 +137,45 @@ final class SidebarController: NSObject {
         }
         guard let scr = screen ?? screenUnderPointer() else { return }
         isAttached = false
+        state.sidebarJoined = false
+        panel.hasShadow = true
+        setDepth(above: nil)
         present(targetFrame(on: scr), viaMouse: viaMouse)
     }
 
     /// Attach mode: place the sidebar next to the browser window (no animation once attached).
-    func attach(to frame: NSRect) {
+    /// `joined`: the frame reaches over the window by its corner radius. `above`: the browser is behind other
+    /// apps, and the sidebar goes right above this window of it instead of floating over everything.
+    func attach(to frame: NSRect, joined: Bool, above window: CGWindowID? = nil) {
+        if state.sidebarJoined != joined { state.sidebarJoined = joined }
+        // A shadow would draw a line along the page.
+        if panel.hasShadow == joined { panel.hasShadow = !joined }
         if isVisible && isAttached {
             if panel.frame != frame { panel.setFrame(frame, display: true) }
-            return
+        } else {
+            isAttached = true
+            present(frame, viaMouse: false, takeFocus: false)
         }
-        isAttached = true
-        present(frame, viaMouse: false, takeFocus: false)
+        setDepth(above: window)
+    }
+
+    /// The sidebar without the part that reaches around the browser's corners.
+    var bodyFrame: NSRect {
+        var f = panel.frame
+        guard isAttached, state.sidebarJoined else { return f }
+        f.size.width -= state.windowRadius
+        if Prefs.side == .right { f.origin.x += state.windowRadius }
+        return f
+    }
+
+    private func setDepth(above window: CGWindowID?) {
+        if let window {
+            if panel.level != .normal { panel.level = .normal }
+            panel.order(.above, relativeTo: Int(window))
+        } else if panel.level != .floating {
+            panel.level = .floating
+            panel.orderFrontRegardless()
+        }
     }
 
     func detach() {
@@ -200,7 +231,10 @@ final class SidebarController: NSObject {
     private func startRefreshTimer() {
         refreshTimer?.invalidate()
         guard Prefs.liveTabs else { return }
-        let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.state.tabs.refresh() }
+        let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, !self.isBehind else { return }
+            self.state.tabs.refresh()
+        }
         RunLoop.main.add(t, forMode: .common)
         refreshTimer = t
     }
@@ -208,7 +242,7 @@ final class SidebarController: NSObject {
     private func poll() {
         let p = NSEvent.mouseLocation
         let now = Date()
-        if !isVisible {
+        if !isVisible || isBehind {
             guard Prefs.edgeTrigger, let scr = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }) else {
                 dwellStart = nil; return
             }

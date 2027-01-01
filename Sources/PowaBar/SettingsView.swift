@@ -19,6 +19,7 @@ private struct GeneralSettings: View {
     @AppStorage("side") private var side = "left"
     @AppStorage("attachMode") private var attachMode = true
     @AppStorage("attachBrowser") private var attachBrowser = ""
+    @AppStorage("attachSticky") private var attachSticky = true
     @AppStorage("attachMakeRoom") private var attachMakeRoom = true
     @Local private var axTrusted = BrowserAttach.isTrusted
     @AppStorage("matchBrowserColor") private var matchBrowserColor = true
@@ -43,6 +44,7 @@ private struct GeneralSettings: View {
                         Text("Any browser").tag("")
                         ForEach(Browsers.installed) { b in Text(b.name).tag(b.bundleID) }
                     }
+                    Toggle("Stay beside the browser when another app is in front", isOn: $attachSticky)
                     Toggle("Move the window so the sidebar never covers the page", isOn: $attachMakeRoom)
                     LabeledContent("Accessibility access") {
                         if axTrusted {

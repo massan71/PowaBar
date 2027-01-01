@@ -63,7 +63,7 @@ final class PinPreview: NSObject, WKNavigationDelegate {
 
     private func show(_ node: Node) {
         guard state.sidebar.isVisible, let s = node.url, let url = URL(string: s) else { return }
-        let sidebar = state.sidebar.panel.frame
+        let sidebar = state.sidebar.bodyFrame
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(sidebar) }) ?? NSScreen.main else { return }
 
         let web = page(for: node, url: url)
@@ -163,7 +163,7 @@ private struct PreviewView: View {
             Divider()
             WebHost(web: web)
         }
-        .background(VisualEffect(material: .popover, corners: .all(12)))
+        .background(VisualEffect(material: .popover, radius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
         .onHover { owner.pointerInPreview($0) }
