@@ -11,6 +11,8 @@ struct BackupFile: Codable {
     var device: String
     var settings: [String: SettingValue]
     var library: Library
+    /// nil = made without clips (turned off, or by a PowaBar that had none): restoring leaves them alone.
+    var clips: [Clip]?
 
     enum SettingValue: Codable, Equatable {
         case bool(Bool), number(Double), string(String)
@@ -44,7 +46,8 @@ final class BackupManager: ObservableObject {
     /// permission/first-run flags stay on each Mac.
     static let syncedSettings = [
         "aiModel", "aiShareCurrentPage", "attachBrowser", "attachMakeRoom", "attachMode", "attachSticky", "autoHide",
-        "defaultBrowser", "edgeDelay", "edgeTrigger", "hideOnOutsideClick", "liveTabs", "matchBrowserColor",
+        "clipsInBackup", "clipsShown", "compactRows", "defaultBrowser", "edgeDelay", "edgeTrigger", "hideOnOutsideClick", "liveTabs", "matchBrowserColor",
+        "notionOpen", "notionSearch", "notionTarget", "updateCheck",
         "searchSuggestions", "searchURL", "tabsExpanded",
     ]
 
@@ -61,11 +64,12 @@ final class BackupManager: ObservableObject {
     @Published private(set) var lastError: String?
 
     private let store: Store
+    private let clips: ClipStore
     private var subs: Set<AnyCancellable> = []
     private var pending: DispatchWorkItem?
     private var timer: Timer?
 
-    init(store: Store) { self.store = store }
+    init(store: Store, clips: ClipStore) { self.store = store; self.clips = clips }
 
     static var enabled: Bool { UserDefaults.standard.object(forKey: "backupEnabled") as? Bool ?? true }
 
@@ -90,6 +94,7 @@ final class BackupManager: ObservableObject {
     func start() {
         lastBackup = UserDefaults.standard.object(forKey: "lastBackupDate") as? Date
         store.$library.dropFirst().sink { [weak self] _ in self?.scheduleSoon() }.store(in: &subs)
+        clips.$clips.dropFirst().sink { [weak self] _ in self?.scheduleSoon() }.store(in: &subs)
         let t = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in self?.dailyCheck() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -142,7 +147,8 @@ final class BackupManager: ObservableObject {
             }
         }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        return BackupFile(version: version, createdAt: Date(), device: Self.deviceName, settings: settings, library: store.library)
+        return BackupFile(version: version, createdAt: Date(), device: Self.deviceName, settings: settings, library: store.library,
+                          clips: Prefs.clipsInBackup ? clips.clips : nil)
     }
 
     /// Fingerprint of what a backup holds (not when or where it was made), to skip identical ones.
@@ -274,6 +280,7 @@ final class BackupManager: ObservableObject {
             if let v = backup.settings[k] { d.set(v.any, forKey: k) } else { d.removeObject(forKey: k) }
         }
         store.update { $0 = backup.library }
+        if let saved = backup.clips { clips.update { $0 = saved } }
         if store.currentSpace == nil || !store.library.spaces.contains(where: { $0.id == store.currentSpaceID }) {
             store.currentSpaceID = store.library.spaces.first?.id
         }

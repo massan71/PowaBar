@@ -46,6 +46,15 @@ enum Prefs {
     static var obsidianOpen: Bool { d.object(forKey: "obsidianOpen") as? Bool ?? true }
     static var obsidianQuote: Bool { d.object(forKey: "obsidianQuote") as? Bool ?? true }
     static var obsidianSearch: Bool { d.object(forKey: "obsidianSearch") as? Bool ?? true }
+    /// Clipboard history (in memory only). Off unless the user turns it on: it would also see passwords.
+    static var clipHistory: Bool { d.object(forKey: "clipHistory") as? Bool ?? false }
+    static var clipsInBackup: Bool { d.object(forKey: "clipsInBackup") as? Bool ?? true }
+    /// Looks at GitHub once a day for a newer PowaBar.
+    static var updateCheck: Bool { d.object(forKey: "updateCheck") as? Bool ?? true }
+    /// Notion: where pages are saved (Settings › Notion). The key itself is in the Keychain.
+    static var notionTarget: String { d.string(forKey: "notionTarget") ?? "" }
+    static var notionSearch: Bool { d.object(forKey: "notionSearch") as? Bool ?? true }
+    static var notionOpen: Bool { d.object(forKey: "notionOpen") as? Bool ?? false }
     static var searchURL: String { d.string(forKey: "searchURL") ?? "https://www.google.com/search?q=%s" }
     static var aiModel: String { d.string(forKey: "aiModel") ?? "claude-opus-5-5" }
     static var aiShareCurrentPage: Bool { d.object(forKey: "aiShareCurrentPage") as? Bool ?? true }

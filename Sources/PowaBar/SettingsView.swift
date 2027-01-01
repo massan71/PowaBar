@@ -7,11 +7,12 @@ struct SettingsView: View {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             SpacesTabsSettings().tabItem { Label("Spaces & Tabs", systemImage: "square.stack.3d.up") }
             ObsidianSettings(obsidian: AppState.shared.obsidian).tabItem { Label("Obsidian", systemImage: "note.text") }
+            NotionSettings(notion: AppState.shared.notion).tabItem { Label("Notion", systemImage: "doc.text") }
             AISettings().tabItem { Label("AI & MCP", systemImage: "sparkles") }
             BackupSettings(backup: AppState.shared.backup).tabItem { Label("Backup", systemImage: "icloud") }
             ShortcutsSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
         }
-        .frame(width: 560, height: 600)
+        .frame(width: 600, height: 620)
     }
 }
 
@@ -33,6 +34,12 @@ private struct GeneralSettings: View {
     @AppStorage("defaultBrowser") private var defaultBrowser = ""
     @AppStorage("searchURL") private var searchURL = "https://www.google.com/search?q=%s"
     @AppStorage("searchSuggestions") private var searchSuggestions = true
+    @AppStorage("compactRows") private var compactRows = false
+    @AppStorage("clipsShown") private var clipsShown = true
+    @AppStorage("clipHistory") private var clipHistory = false
+    @AppStorage("clipsInBackup") private var clipsInBackup = true
+    @AppStorage("updateCheck") private var updateCheck = true
+    @ObservedObject private var updates = AppState.shared.updates
     @Local private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -88,6 +95,18 @@ private struct GeneralSettings: View {
                     Toggle("Hide again when the pointer leaves", isOn: $autoHide)
                 }
                 Toggle("Hide when clicking in another app", isOn: $hideOnOutsideClick)
+                Toggle("Compact rows", isOn: $compactRows)
+            }
+            Section(header: SectionLabel("Clips", "doc.on.clipboard")) {
+                Toggle("Show clips in the sidebar", isOn: $clipsShown)
+                if clipsShown {
+                    Toggle("Also list what I copied lately", isOn: $clipHistory)
+                    Text("Lists the last \(ClipHistory.limit) texts copied in any app, until PowaBar quits; nothing is written to disk. Password managers that mark what they copy as secret are left out, but a password copied from anywhere else would be listed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle("Include clips in backups", isOn: $clipsInBackup)
+                Text("Clips are kept on this Mac in clips.json, beside the library file. Claude can read them if you connect the MCP server; the list of copied texts is never shared.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section(header: SectionLabel("Browsers", "globe")) {
                 Picker("Open links in", selection: $defaultBrowser) {
@@ -103,6 +122,17 @@ private struct GeneralSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(header: SectionLabel("System", "gearshape.2")) {
+                Toggle("Tell me when there is a new version", isOn: $updateCheck)
+                LabeledContent("Version \(UpdateCheck.current)") {
+                    Text(updates.status).foregroundStyle(.secondary)
+                    Button("Check Now") { updates.check(byHand: true) }
+                }
+                if let r = updates.available {
+                    LabeledContent(UpdateCheck.usesHomebrew ? "Update in Terminal" : "Download") {
+                        if UpdateCheck.usesHomebrew { Text(UpdateCheck.brewCommand).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+                        Button("See What's New") { NSWorkspace.shared.open(r.page) }
+                    }
+                }
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
                         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
@@ -194,6 +224,9 @@ private struct ShortcutsSettings: View {
                 LabeledContent("Back / close") { Text("esc") }
             }
             Section(header: SectionLabel("Sidebar", "sidebar.left")) {
+                LabeledContent("Undo") { Text("⌘Z") }
+                LabeledContent("Select several") { Text("⌘-click, ⇧-click") }
+                LabeledContent("Delete the selection") { Text("⌫") }
                 LabeledContent("Move items") { Text("Drag onto a folder or a space") }
                 LabeledContent("Save a tab or link") { Text("Drag it into the sidebar") }
             }
@@ -233,7 +266,7 @@ private struct BackupSettings: View {
                 if let err = backup.lastError {
                     Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
                 }
-                Text("A backup is made a couple of minutes after you change your bookmarks, and at least once a day. It holds your spaces, folders, links and pinned pages, plus settings such as the search engine, browsers and AI model. Sidebar width and side stay on each Mac; the Claude API key is never included. Each Mac keeps its newest \(BackupManager.keep) backups.")
+                Text("A backup is made a couple of minutes after you change your bookmarks, and at least once a day. It holds your spaces, folders, links, pinned pages and clips (unless turned off in General), plus settings such as the search engine, browsers and AI model. Sidebar width and side stay on each Mac; the Claude and Notion keys are never included. Each Mac keeps its newest \(BackupManager.keep) backups.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(header: SectionLabel("Restore", "clock.arrow.circlepath")) {
@@ -364,6 +397,89 @@ private struct SpacesTabsSettings: View {
             parts.append(String(format: "%02d:%02d–%02d:%02d", f / 60, f % 60, t / 60, t % 60))
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct NotionSettings: View {
+    @ObservedObject var notion: Notion
+    @AppStorage("notionSearch") private var search = true
+    @AppStorage("notionOpen") private var openAfter = false
+    @Local private var key = ""
+    @Local private var busy = false
+    @Local private var error: String?
+    @Local private var places: [NotionItem] = []
+    @Local private var find = ""
+
+    var body: some View {
+        Form {
+            Section(header: SectionLabel("Connection", "link")) {
+                if notion.isConnected {
+                    LabeledContent("Notion key") {
+                        Text("Saved in Keychain").foregroundStyle(.secondary)
+                        Button("Disconnect") { notion.disconnect(); places = [] }
+                    }
+                } else {
+                    SecureField("Notion key", text: $key)
+                    HStack {
+                        Button("Connect") { connect() }.disabled(busy || key.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Make a Key in Notion…") { NSWorkspace.shared.open(URL(string: "https://www.notion.so/profile/integrations")!) }
+                        if busy { ProgressView().controlSize(.small) }
+                    }
+                    Text("In Notion, create an internal integration and copy its secret here. Then connect it to the pages PowaBar may use: open a page, ••• › Connections. PowaBar sees only those pages and what is inside them.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption) }
+            }
+            if notion.isConnected {
+                Section(header: SectionLabel("Save pages", "square.and.arrow.up")) {
+                    LabeledContent("Save in") { Text(notion.target?.title ?? "Not chosen yet").foregroundStyle(.secondary) }
+                    HStack {
+                        TextField("Find a database or page", text: $find).onSubmit { load() }
+                        Button("Find") { load() }.disabled(busy)
+                    }
+                    ForEach(places) { p in
+                        HStack {
+                            Image(systemName: p.isDatabase ? "tablecells" : "doc.text").foregroundStyle(.secondary)
+                            Text(p.title).lineLimit(1)
+                            Spacer()
+                            if notion.target?.id == p.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                            else { Button("Choose") { notion.target = .init(id: p.id, title: p.title, isDatabase: p.isDatabase) } }
+                        }
+                    }
+                    Toggle("Open the new page in Notion", isOn: $openAfter)
+                    Text("⌘⌃M, the button at the top of the sidebar or a tab's menu save the page in front as a new Notion page, with its address and the text you selected. In a database, the address goes in its first URL column. Clips can be sent too, from their menu.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section(header: SectionLabel("Search", "magnifyingglass")) {
+                    Toggle("Find Notion pages from the sidebar's search box and the command panel", isOn: $search)
+                    Text("With this on, what you type in them is also sent to Notion.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { if notion.isConnected && places.isEmpty { load() } }
+    }
+
+    private func connect() {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        run { try await notion.connect(k); key = ""; places = try await notion.search("") }
+    }
+
+    private func load() {
+        run {
+            // Databases first: they are the usual place for saved pages.
+            places = try await notion.search(find).sorted { $0.isDatabase && !$1.isDatabase }
+            if places.isEmpty { error = find.isEmpty ? "Your key has no pages yet. In Notion, open a page, ••• › Connections, and add it." : "Nothing found." }
+        }
+    }
+
+    private func run(_ f: @escaping @MainActor () async throws -> Void) {
+        busy = true
+        error = nil
+        Task { @MainActor in
+            do { try await f() } catch { self.error = error.localizedDescription }
+            busy = false
+        }
     }
 }
 

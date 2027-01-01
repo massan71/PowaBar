@@ -46,6 +46,8 @@ enum Shortcuts {
         ("⌘⌃S", "Save the current browser page to the current space"),
         ("⌘⌃P", "Pin the current browser page"),
         ("⌘⌃N", "Note in Obsidian on the current page (with the selected text)"),
+        ("⌘⌃C", "Keep the text on the clipboard as a clip"),
+        ("⌘⌃M", "Save the current page to Notion (with the selected text)"),
         ("⌘⌃L", "Move the sidebar to the other side"),
         ("⌘⌃→ / ⌘⌃←", "Next / previous space"),
     ]
@@ -57,6 +59,8 @@ enum Shortcuts {
         hk.register(keyCode: kVK_ANSI_S, modifiers: cmdKey | controlKey) { state.saveFrontmostPage() }
         hk.register(keyCode: kVK_ANSI_P, modifiers: cmdKey | controlKey) { state.pinFrontmostPage() }
         hk.register(keyCode: kVK_ANSI_N, modifiers: cmdKey | controlKey) { state.noteOnFrontmostPage() }
+        hk.register(keyCode: kVK_ANSI_C, modifiers: cmdKey | controlKey) { state.clipFromClipboard() }
+        hk.register(keyCode: kVK_ANSI_M, modifiers: cmdKey | controlKey) { state.saveFrontmostToNotion() }
         hk.register(keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey) { state.toggleSide() }
         hk.register(keyCode: kVK_RightArrow, modifiers: cmdKey | controlKey) { state.cycleSpace(1) }
         hk.register(keyCode: kVK_LeftArrow, modifiers: cmdKey | controlKey) { state.cycleSpace(-1) }

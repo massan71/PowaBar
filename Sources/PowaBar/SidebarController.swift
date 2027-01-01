@@ -4,6 +4,8 @@ import SwiftUI
 /// Borderless, non-activating panel: it takes keyboard focus without pulling the user's browser out of focus.
 final class FloatingPanel: NSPanel {
     var onEscape: (() -> Void)?
+    /// Keys nothing in the panel used (not called while typing in a field). True = handled.
+    var onKey: ((NSEvent) -> Bool)?
 
     init() {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -23,6 +25,16 @@ final class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
+
+    private var isTyping: Bool { firstResponder is NSText }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if !isTyping, onKey?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+    override func keyDown(with event: NSEvent) {
+        if !isTyping, onKey?(event) == true { return }
+        super.keyDown(with: event)
+    }
 }
 
 final class SidebarController: NSObject {
@@ -58,10 +70,23 @@ final class SidebarController: NSObject {
             .environmentObject(state.tabs)
             .environmentObject(state.pinStatus)
             .environmentObject(state.obsidian)
+            .environmentObject(state.clips)
+            .environmentObject(state.clipHistory)
+            .environmentObject(state.notion)
+            .environmentObject(state.updates)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
         panel.onEscape = { [weak self] in self?.escape() }
+        panel.onKey = { [weak self] e in
+            guard let self else { return false }
+            let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
+            if flags == .command, e.charactersIgnoringModifiers == "z" { self.state.undoLast(); return true }
+            if flags.subtracting(.command).isEmpty, e.keyCode == 51 || e.keyCode == 117, !self.state.selection.isEmpty {  // ⌫ ⌦
+                self.state.delete(self.state.selection); return true
+            }
+            return false
+        }
 
         // Poll the pointer for the screen-edge trigger (global mouse monitors miss a pointer resting at the edge).
         let t = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.poll() }
@@ -125,6 +150,7 @@ final class SidebarController: NSObject {
     private var isBehind: Bool { isAttached && !state.attach.hasTarget }
 
     func escape() {
+        if !state.selection.isEmpty { state.clearSelection(); return }
         if isAttached { return }
         hide()
     }

@@ -27,6 +27,7 @@ struct ParkedSection: View {
 struct ParkedRow: View {
     @EnvironmentObject var state: AppState
     let item: ParkedTab
+    @AppStorage("compactRows") private var compact = false
     @Local private var hover = false
 
     private var age: String {
@@ -52,9 +53,9 @@ struct ParkedRow: View {
                 Text(age).font(.system(size: 10)).foregroundStyle(.tertiary)
             }
         }
-        .font(.system(size: 13))
+        .font(.system(size: RowSize.font(compact)))
         .padding(.horizontal, 6)
-        .frame(height: 28)
+        .frame(height: RowSize.height(compact))
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover ? Color.primary.opacity(0.08) : .clear))
         .contentShape(Rectangle())
         .onHover { hover = $0 }

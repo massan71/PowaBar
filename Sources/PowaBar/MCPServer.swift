@@ -23,7 +23,7 @@ enum MCPServer {
                     "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [String: Any]()],
                     "serverInfo": ["name": "powabar", "version": version],
-                    "instructions": "Manage the user's PowaBar: spaces contain folders and saved links. Use ids returned by list_items to move, rename or delete. get_open_tabs reads live browser tabs.",
+                    "instructions": "Manage the user's PowaBar: spaces contain folders, saved links and clips (kept pieces of text). Use ids returned by list_items to move, rename or delete. get_open_tabs reads live browser tabs.",
                 ]
             case "ping":
                 response["result"] = [String: Any]()
@@ -110,6 +110,14 @@ enum MCPServer {
                                 "browser": str("Only tabs from this browser")], required: ["match"])],
         ["name": "reopen_parked", "description": "Reopen parked tabs (and take them off the list), by id or by address/title text.",
          "inputSchema": schema(["id": str("Parked tab id"), "match": str("Reopen parked tabs whose address or title contains this text")])],
+        ["name": "list_clips", "description": "List the clips (pieces of text kept in the sidebar) of a space, or find them by text in all spaces. Long ones are cut short; use get_clip for the whole text.",
+         "inputSchema": schema(["space": spaceArg, "query": str("Only clips containing this text, in any space")])],
+        ["name": "get_clip", "description": "The whole text of a clip.",
+         "inputSchema": schema(["id": str("Clip id")], required: ["id"])],
+        ["name": "add_clip", "description": "Keep a piece of text as a clip in the sidebar.",
+         "inputSchema": schema(["text": str("The text"), "name": str("Display name"), "space": spaceArg], required: ["text"])],
+        ["name": "delete_clip", "description": "Delete a clip.",
+         "inputSchema": schema(["id": str("Clip id")], required: ["id"])],
         ["name": "save_open_tabs", "description": "Save every open tab (optionally of one browser) into a new folder.",
          "inputSchema": schema(["folder_name": str("Name of the folder to create"), "space": spaceArg,
                                 "browser": str("Only tabs from this browser")], required: ["folder_name"])],
@@ -367,6 +375,42 @@ enum MCPServer {
             store.update { $0.parked.removeAll { ids.contains($0.id) } }
             return "Reopened \(picked.count) tab(s)."
 
+        case "list_clips":
+            let clips = ClipStore(watch: false)
+            let found: [Clip]
+            if let q = arg("query") {
+                found = clips.clips.filter { $0.text.localizedCaseInsensitiveContains(q) || $0.name?.localizedCaseInsensitiveContains(q) == true }
+            } else {
+                found = clips.clips(in: try space(arg("space"), store).id, of: store.library.spaces)
+            }
+            guard !found.isEmpty else { return "No clips." }
+            return found.map { c in
+                let text = c.text.count > 200 ? String(c.text.prefix(200)) + "… (\(c.text.count) characters)" : c.text
+                return "- \(c.name.map { "“\($0)” " } ?? "")id: \(c.id.uuidString)\n\(text)"
+            }.joined(separator: "\n")
+
+        case "get_clip":
+            let id = UUID(uuidString: try need("id"))
+            guard let c = ClipStore(watch: false).clips.first(where: { $0.id == id }) else { throw ToolError(message: "No clip with that id.") }
+            return c.text
+
+        case "add_clip":
+            guard let text = a["text"] as? String else { throw ToolError(message: "Missing argument: text") }
+            let s = try space(arg("space"), store)
+            switch ClipStore(watch: false).add(text, name: arg("name"), to: s.id) {
+            case .new(let c): return "Kept in \(s.name). id: \(c.id.uuidString)"
+            case .known(let c): return "Already in \(s.name). id: \(c.id.uuidString)"
+            case .empty: throw ToolError(message: "The text is empty.")
+            case .tooLong: throw ToolError(message: "Too long: at most \(ClipStore.maxLength) characters.")
+            }
+
+        case "delete_clip":
+            let id = UUID(uuidString: try need("id"))
+            let clips = ClipStore(watch: false)
+            guard let c = clips.clips.first(where: { $0.id == id }) else { throw ToolError(message: "No clip with that id.") }
+            clips.update { $0.removeAll { $0.id == id } }
+            return "Deleted “\(c.title)”."
+
         case "save_open_tabs":
             let folderName = try need("folder_name")
             let s = try space(arg("space"), store)
@@ -375,7 +419,8 @@ enum MCPServer {
                 tabs = tabs.filter { Browsers.name($0.browserID).localizedCaseInsensitiveContains(b) }
             }
             guard !tabs.isEmpty else { throw ToolError(message: "No open tabs to save.") }
-            let nf = Node.folder(folderName, children: tabs.map { Node.link($0.displayTitle, url: $0.url) })
+            var nf = Node.folder(folderName, children: tabs.map { Node.link($0.displayTitle, url: $0.url) })
+            nf.tabSet = true
             store.update { lib in lib.spaces[lib.spaceIndex(s.id)!].items.append(nf) }
             return "Saved \(tabs.count) tabs into “\(folderName)” in \(s.name)."
 

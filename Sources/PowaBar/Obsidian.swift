@@ -272,8 +272,8 @@ final class Obsidian: ObservableObject {
 
     /// The text selected in the browser in front: copies it with ⌘C, reads it, then puts back what
     /// the clipboard held. Needs Accessibility access (to send the keystroke); nil without it.
-    static func captureSelection(_ done: @escaping (String?) -> Void) {
-        guard Prefs.obsidianQuote, AXIsProcessTrusted(),
+    static func captureSelection(wanted: Bool = Prefs.obsidianQuote, _ done: @escaping (String?) -> Void) {
+        guard wanted, AXIsProcessTrusted(),
               let front = NSWorkspace.shared.frontmostApplication,
               Browsers.info(front.bundleIdentifier ?? "") != nil else { done(nil); return }
         let pb = NSPasteboard.general
@@ -281,6 +281,7 @@ final class Obsidian: ObservableObject {
             item.types.compactMap { t in item.data(forType: t).map { (t, $0) } }
         }
         let before = pb.changeCount
+        AppState.shared.clipHistory.paused = true
         let src = CGEventSource(stateID: .hidSystemState)
         let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true)
         let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false)
@@ -302,6 +303,7 @@ final class Obsidian: ObservableObject {
                     }
                     if !items.isEmpty { pb.writeObjects(items) }
                 }
+                AppState.shared.clipHistory.paused = false
                 done(text)
                 return
             }

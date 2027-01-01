@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Show / Hide Sidebar   ⌘⇧Space", action: #selector(toggleSidebar), keyEquivalent: "")
         menu.addItem(withTitle: "Command Panel   ⌘⌃K", action: #selector(showCommand), keyEquivalent: "")
+        menu.addItem(withTitle: "Keep Clipboard as Clip   ⌘⌃C", action: #selector(keepClip), keyEquivalent: "")
         menu.addItem(withTitle: "Save Current Page   ⌘⌃S", action: #selector(savePage), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
@@ -66,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleSidebar() { AppState.shared.sidebar.toggle() }
     @objc private func showCommand() { AppState.shared.command.show() }
     @objc private func savePage() { AppState.shared.saveFrontmostPage() }
+    @objc private func keepClip() { AppState.shared.clipFromClipboard() }
     @objc private func openSettings() { AppState.shared.openSettings() }
 }
 

@@ -9,6 +9,8 @@ struct Suggestion: Identifiable, Equatable {
         case tab(LiveTab)
         case parked(ParkedTab)
         case note(VaultNote)
+        case notion(NotionItem)
+        case clip(Clip)
         case web(String)
     }
     let kind: Kind
@@ -20,6 +22,8 @@ struct Suggestion: Identifiable, Equatable {
         case .tab(let t): return "tab." + t.id
         case .parked(let p): return "parked." + p.id.uuidString
         case .note(let n): return "note." + n.path
+        case .notion(let n): return "notion." + n.id
+        case .clip(let c): return "clip." + c.id.uuidString
         case .web(let s): return "web." + s
         }
     }
@@ -29,6 +33,8 @@ struct Suggestion: Identifiable, Equatable {
         case .tab(let t): return t.displayTitle
         case .parked(let p): return p.displayTitle
         case .note(let n): return n.title
+        case .notion(let n): return n.title
+        case .clip(let c): return c.title
         case .web(let s): return s
         }
     }
@@ -38,7 +44,17 @@ struct Suggestion: Identifiable, Equatable {
         case .tab(let t): return t.url
         case .parked(let p): return p.url
         case .note(let n): return n.urls.first
-        case .web: return nil
+        case .notion(let n): return n.url
+        case .web, .clip: return nil
+        }
+    }
+    /// Drawn instead of a site icon.
+    var symbol: String? {
+        switch kind {
+        case .note: return "note.text"
+        case .notion(let n): return n.isDatabase ? "tablecells" : "doc.text"
+        case .clip: return "doc.on.clipboard"
+        default: return nil
         }
     }
     var badge: String? {
@@ -48,6 +64,8 @@ struct Suggestion: Identifiable, Equatable {
         case .tab: return "Tab"
         case .parked: return "Parked"
         case .note: return "Note"
+        case .notion: return "Notion"
+        case .clip: return "Copy"
         case .web: return nil
         }
     }
@@ -64,12 +82,24 @@ final class SuggestModel: ObservableObject {
     private var webTask: Task<Void, Never>?
     private var local: [Suggestion] = []
     private var web: [Suggestion] = []
+    private var notion: [Suggestion] = []
+    private var notionTask: Task<Void, Never>?
 
     func update(_ text: String, state: AppState) {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         webTask?.cancel()
+        notionTask?.cancel()
         selection = nil
-        guard !q.isEmpty else { local = []; web = []; publish(); return }
+        guard !q.isEmpty else { local = []; web = []; notion = []; publish(); return }
+        notion = notion.filter { Fuzzy.score(q, $0.title) != nil }
+        if Prefs.notionSearch, state.notion.isConnected, q.count >= 2 {
+            notionTask = Task { [weak self, api = state.notion] in
+                try? await Task.sleep(nanoseconds: 300_000_000)     // Notion allows about 3 requests a second
+                guard !Task.isCancelled, let found = try? await api.search(q, limit: 3), !Task.isCancelled, let self else { return }
+                self.notion = found.map { Suggestion(kind: .notion($0)) }
+                self.publish()
+            }
+        }
         local = Self.localMatches(q, state: state)
         web = web.filter { $0.title.lowercased().hasPrefix(q.lowercased()) && $0.title.lowercased() != q.lowercased() }
         publish()
@@ -87,7 +117,8 @@ final class SuggestModel: ObservableObject {
 
     func clear() {
         webTask?.cancel()
-        local = []; web = []; selection = nil
+        notionTask?.cancel()
+        local = []; web = []; notion = []; selection = nil
         publish()
     }
 
@@ -98,7 +129,7 @@ final class SuggestModel: ObservableObject {
     }
 
     private func publish() {
-        let all = local + web
+        let all = local + notion + web
         if all != items { items = all }
         if let s = selection, s >= items.count { selection = nil }
     }
@@ -112,7 +143,7 @@ final class SuggestModel: ObservableObject {
             guard let sc = [Fuzzy.score(q, text), Fuzzy.score(q, Browsers.host(s.url)).map { $0 - 50 }].compactMap({ $0 }).max(),
                   sc >= 900 || q.count <= 2 && sc > 0 else { return }  // substring matches; very short queries anything that fits
             // A note about a page is its own result, not a duplicate of the page.
-            let key: String = { if case .note = s.kind { return s.id }; return s.url.map(normalized) ?? s.id }()
+            let key: String = { if s.symbol != nil { return s.id }; return s.url.map(normalized) ?? s.id }()
             guard seen.insert(key).inserted else { return }
             scored.append((s, sc + bonus))
         }
@@ -126,6 +157,7 @@ final class SuggestModel: ObservableObject {
                 consider(Suggestion(kind: .note(n)), n.folder.isEmpty ? n.title : n.title + " " + n.folder, bonus: 10)
             }
         }
+        for c in state.clips.clips { consider(Suggestion(kind: .clip(c)), c.title, bonus: 5) }
         for p in state.store.library.parked { consider(Suggestion(kind: .parked(p)), p.displayTitle, bonus: 20) }
         for space in state.store.library.spaces {
             for (n, _) in space.items.flattenedLinks() { consider(Suggestion(kind: .link(n)), n.name, bonus: 0) }

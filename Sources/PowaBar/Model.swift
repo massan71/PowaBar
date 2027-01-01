@@ -12,6 +12,11 @@ struct Node: Codable, Identifiable, Hashable {
     var children: [Node]?
     var expanded: Bool
     var createdAt: Date
+    /// Folders: an SF Symbol and a colour of their own. nil = the usual folder in the space's colour.
+    var symbol: String?
+    var colorHex: String?
+    /// A browser window saved as a folder: it reopens as a window of its own.
+    var tabSet: Bool?
 
     init(id: UUID = UUID(), kind: NodeKind, name: String, url: String? = nil, notes: String? = nil,
          children: [Node]? = nil, expanded: Bool = true, createdAt: Date = Date()) {
@@ -28,7 +33,7 @@ struct Node: Codable, Identifiable, Hashable {
     static func link(_ name: String, url: String) -> Node { Node(kind: .link, name: name, url: url) }
     static func folder(_ name: String, children: [Node] = []) -> Node { Node(kind: .folder, name: name, children: children) }
 
-    enum CodingKeys: String, CodingKey { case id, kind, name, url, notes, children, expanded, createdAt }
+    enum CodingKeys: String, CodingKey { case id, kind, name, url, notes, children, expanded, createdAt, symbol, colorHex, tabSet }
 
     // Lenient decoding so the JSON file can be edited by hand (or by an agent) safely.
     init(from decoder: Decoder) throws {
@@ -41,6 +46,9 @@ struct Node: Codable, Identifiable, Hashable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         expanded = try c.decodeIfPresent(Bool.self, forKey: .expanded) ?? true
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+        tabSet = try c.decodeIfPresent(Bool.self, forKey: .tabSet)
         if kind == .folder && children == nil { children = [] }
         if kind == .link { children = nil }
     }
@@ -234,6 +242,51 @@ struct Library: Codable {
               found.node.children?.findNode(target) == nil, let node = removeNode(id) else { return false }
         return spaces[dest.spaceIndex].items.insertNode(node, beside: target, after: after)
     }
+
+    // MARK: Undo and several items at once
+
+    /// Where an item sits, precise enough to put it back after other things have changed around it.
+    struct Place {
+        let id: UUID
+        let space: UUID
+        let parent: UUID?
+        let index: Int
+        /// The items below it, nearest first.
+        let following: [UUID]
+    }
+
+    func place(of id: UUID) -> Place? {
+        for s in spaces { if let p = s.items.place(of: id, space: s.id, parent: nil) { return p } }
+        return nil
+    }
+
+    /// Puts an item back (moving it there when it still exists elsewhere). False when its space is gone.
+    @discardableResult
+    mutating func restore(_ node: Node, to place: Place) -> Bool {
+        guard let si = spaceIndex(place.space) else { return false }
+        let current = removeNode(node.id) ?? node
+        for next in place.following where spaces[si].items.place(of: next, space: place.space, parent: nil)?.parent == place.parent {
+            return spaces[si].items.insertNode(current, beside: next, after: false)
+        }
+        if let p = place.parent {
+            if spaces[si].items.mutateNode(p, { f in
+                guard f.kind == .folder else { return }
+                f.children = (f.children ?? []) + [current]
+            }) { return true }
+            spaces[si].items.append(current)
+            return true
+        }
+        spaces[si].items.insert(current, at: place.following.isEmpty ? spaces[si].items.count : min(place.index, spaces[si].items.count))
+        return true
+    }
+
+    /// The given items in the order they are shown, without those inside a folder that is given too.
+    func outermost(_ ids: Set<UUID>) -> [Node] {
+        func walk(_ nodes: [Node]) -> [Node] {
+            nodes.flatMap { ids.contains($0.id) ? [$0] : walk($0.children ?? []) }
+        }
+        return spaces.flatMap { walk($0.items) }
+    }
 }
 
 extension Array where Element == Node {
@@ -286,6 +339,19 @@ extension Array where Element == Node {
             if self[i].children!.insertNode(node, beside: target, after: after) { return true }
         }
         return false
+    }
+
+    fileprivate func place(of id: UUID, space: UUID, parent: UUID?) -> Library.Place? {
+        if let i = firstIndex(where: { $0.id == id }) {
+            return .init(id: id, space: space, parent: parent, index: i, following: self[(i + 1)...].map(\.id))
+        }
+        for n in self { if let p = n.children?.place(of: id, space: space, parent: n.id) { return p } }
+        return nil
+    }
+
+    /// Ids in the order the rows are shown (closed folders hide theirs).
+    func visibleIDs() -> [UUID] {
+        flatMap { [$0.id] + ($0.kind == .folder && $0.expanded ? ($0.children ?? []).visibleIDs() : []) }
     }
 
     /// Every link, with the folder names leading to it.

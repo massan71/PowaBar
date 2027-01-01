@@ -190,6 +190,25 @@ final class LiveTabsModel: ObservableObject {
         """
     }
 
+    /// Opens the addresses in a new window; nil for browsers that can't be scripted.
+    static func windowScript(_ urls: [URL], in bundleID: String) -> String? {
+        guard let b = Browsers.info(bundleID), b.supportsLiveTabs, let first = urls.first else { return nil }
+        func quoted(_ u: URL) -> String {
+            "\"" + u.absoluteString.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        let open = b.family == .safari
+            ? "make new document with properties {URL:\(quoted(first))}"
+            : "make new window\n    set URL of active tab of front window to \(quoted(first))"
+        let more = urls.dropFirst().map { "    tell front window to make new tab with properties {URL:\(quoted($0))}" }
+        return """
+        tell application id "\(bundleID)"
+            activate
+            \(open)
+        \(more.joined(separator: "\n"))
+        end tell
+        """
+    }
+
     private static func activateScript(_ t: LiveTab) -> String {
         let w = "window id \(windowRef(t.windowID))"
         if Browsers.info(t.browserID)?.family == .safari {

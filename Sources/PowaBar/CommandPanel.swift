@@ -41,7 +41,7 @@ struct CommandItem: Identifiable {
 final class CommandModel: ObservableObject {
     enum Mode { case search, ai }
 
-    @Published var query = "" { didSet { if mode == .search { rebuild() } } }
+    @Published var query = "" { didSet { if mode == .search { rebuild(); searchNotion() } } }
     @Published var selection = 0
     @Published var results: [CommandItem] = []
     @Published var mode: Mode = .search
@@ -53,6 +53,8 @@ final class CommandModel: ObservableObject {
 
     unowned let state: AppState
     private var aiTask: Task<Void, Never>?
+    private var notionTask: Task<Void, Never>?
+    private var notionFound: [NotionItem] = []
 
     init(state: AppState) { self.state = state }
 
@@ -119,6 +121,22 @@ final class CommandModel: ObservableObject {
         rebuild()
     }
 
+    /// Notion answers over the network: its pages join the list when they arrive.
+    private func searchNotion() {
+        notionTask?.cancel()
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard Prefs.notionSearch, state.notion.isConnected, q.count >= 2 else { notionFound = []; return }
+        notionTask = Task { @MainActor [weak self, api = state.notion] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let found = try? await api.search(q, limit: 8), !Task.isCancelled,
+                  let self, self.mode == .search else { return }
+            self.notionFound = found
+            let picked = self.results.indices.contains(self.selection) ? self.results[self.selection].id : nil
+            self.rebuild()
+            if let i = self.results.firstIndex(where: { $0.id == picked }) { self.selection = i }
+        }
+    }
+
     // MARK: Results
 
     func rebuild() {
@@ -164,6 +182,20 @@ final class CommandModel: ObservableObject {
                 }, bonus: 0)
             }
         }
+        for c in state.clips.clips where !q.isEmpty {
+            // Found by its name or anything in it.
+            let inside = c.text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            let item = CommandItem(id: "clip." + c.id.uuidString, title: c.title, subtitle: "Clip  ·  ↩ copies it",
+                                   icon: .symbol("doc.on.clipboard"), badge: "Clip") { state.copyClip(c.text) }
+            if let s = Fuzzy.score(q, c.title) ?? (inside ? 800 : nil) { scored.append((item, s + 10)) }
+        }
+        if !q.isEmpty {
+            for (i, n) in notionFound.enumerated() {
+                scored.append((CommandItem(id: "notion." + n.id, title: n.title, subtitle: n.isDatabase ? "Notion database" : "Notion",
+                                           icon: .symbol(n.isDatabase ? "tablecells" : "doc.text"), badge: "Notion") { state.notion.open(n.url) },
+                               max(Fuzzy.score(q, n.title) ?? 0, 700) - i))
+            }
+        }
         for space in state.store.library.spaces {
             consider(CommandItem(id: "space." + space.id.uuidString, title: "Go to space: \(space.name)", subtitle: "Space",
                                  icon: .symbol(space.symbol), badge: "Space") {
@@ -176,6 +208,12 @@ final class CommandModel: ObservableObject {
             ("Save Current Browser Page", "square.and.arrow.down", { state.saveFrontmostPage() }),
             ("Pin Current Browser Page", "pin", { state.pinFrontmostPage() }),
             ("Note in Obsidian on Current Page", "square.and.pencil", { state.noteOnFrontmostPage() }),
+            ("Save Current Page to Notion", "square.and.arrow.up", { state.saveFrontmostToNotion() }),
+            ("Keep Clipboard as Clip", "doc.on.clipboard", { state.clipFromClipboard() }),
+            ("Save Window as Folder…", "macwindow.badge.plus", { state.saveWindow() }),
+            ("Undo", "arrow.uturn.backward", { state.undoLast() }),
+            ("Import Bookmarks from a File…", "square.and.arrow.down.on.square", { state.importBookmarksFile() }),
+            ("Clean Up Links…", "sparkle.magnifyingglass", { state.openCleanUp() }),
             ("New Link…", "link.badge.plus", { state.promptNewLink() }),
             ("New Folder…", "folder.badge.plus", { state.promptNewFolder() }),
             ("New Space…", "plus.square.on.square", { state.promptNewSpace() }),

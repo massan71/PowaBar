@@ -11,12 +11,20 @@ final class AppState: ObservableObject {
     lazy var sidebar = SidebarController(state: self)
     lazy var command = CommandPanelController(state: self)
     lazy var attach = BrowserAttach(state: self)
-    lazy var backup = BackupManager(store: store)
+    lazy var backup = BackupManager(store: store, clips: clips)
     lazy var pinStatus = PinStatus(store: store)
     lazy var context = ContextSpaces(store: store)
     lazy var parking = TabParking(state: self)
     lazy var preview = PinPreview(state: self)
     let obsidian = Obsidian()
+    let undo = UndoHistory()
+    let clips = ClipStore(watch: true)
+    let clipHistory = ClipHistory()
+    let notion = Notion()
+    let updates = UpdateCheck()
+    /// Items picked with ⌘-click and ⇧-click in the sidebar.
+    @Published var selection: Set<UUID> = []
+    private var selectionAnchor: UUID?
     /// Browser the sidebar is currently glued to (attach mode).
     @Published var attachedBrowserID: String?
     /// The sidebar is currently glued to a browser window (drives the native look).
@@ -43,6 +51,7 @@ final class AppState: ObservableObject {
     /// The last browser that was frontmost, so "save current page" works even after PowaBar took focus.
     private(set) var lastBrowserID: String?
     private var settingsWindow: NSWindow?
+    private var cleanUpWindow: NSWindow?
     private var rulesWindows: [UUID: NSWindow] = [:]
     private var bag: Set<AnyCancellable> = []
 
@@ -54,6 +63,9 @@ final class AppState: ObservableObject {
         context.start()
         parking.start()
         obsidian.start()
+        clipHistory.start()
+        notion.start()
+        updates.start()
         if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browsers.info(id) != nil { lastBrowserID = id }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .compactMap { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }
@@ -62,20 +74,21 @@ final class AppState: ObservableObject {
         attach.start()
         // Forward store changes so views observing AppState also refresh.
         store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        undo.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
     }
 
     // MARK: Spaces
 
     var currentSpace: Space? { store.currentSpace }
 
-    func selectSpace(_ id: UUID) { store.currentSpaceID = id }
+    func selectSpace(_ id: UUID) { store.currentSpaceID = id; clearSelection() }
 
     func cycleSpace(_ delta: Int) {
         let spaces = store.library.spaces
         guard !spaces.isEmpty else { return }
         let i = spaces.firstIndex { $0.id == currentSpace?.id } ?? 0
         let next = spaces[(i + delta + spaces.count) % spaces.count]
-        store.currentSpaceID = next.id
+        selectSpace(next.id)
         if !sidebar.isVisible { Toast.show(next.name, symbol: next.symbol) }
     }
 
@@ -102,10 +115,22 @@ final class AppState: ObservableObject {
             guard let s = self.store.library.spaces.first(where: { $0.id == id }) else { return }
             guard self.store.library.spaces.count > 1 else { NSSound.beep(); return }
             let count = s.items.flattenedLinks().count
+            let clipCount = self.clips.clips.filter { $0.space == id }.count
             guard Prompt.confirm("Delete the space “\(s.name)”?",
-                                 message: count > 0 ? "Its \(count) saved links will be deleted too." : "",
+                                 message: count + clipCount > 0 ? "Its \(count) saved links and \(clipCount) clips will be deleted too." : "",
                                  button: "Delete") else { return }
+            guard let index = self.store.library.spaceIndex(id) else { return }
+            let gone = self.store.library.spaces[index]
+            let goneClips = self.clips.clips.filter { $0.space == id }
+            self.clips.update { $0.removeAll { $0.space == id } }
             self.store.update { $0.spaces.removeAll { $0.id == id } }
+            self.undo.add("Delete “\(gone.name)”", offered: true) { [store = self.store, clips = self.clips] in
+                clips.update { $0 += goneClips }
+                store.update { lib in
+                    guard lib.spaceIndex(id) == nil else { return }
+                    lib.spaces.insert(gone, at: min(index, lib.spaces.count))
+                }
+            }
             if self.store.currentSpaceID == id { self.store.currentSpaceID = self.store.library.spaces.first?.id }
         }
     }
@@ -173,6 +198,7 @@ final class AppState: ObservableObject {
             if let beside, lib.spaces[i].items.insertNode(node, beside: beside.id, after: beside.after) { return }
             if !lib.spaces[i].items.insertNode(node, intoFolder: folder) { lib.spaces[i].items.append(node) }
         }
+        undo.add("Add “\(node.name)”") { [store] in store.update { $0.removeNode(node.id) } }
         guard name == nil else { return node.id }
         Task { @MainActor in
             guard let title = await PageTitle.fetch(url) else { return }
@@ -214,7 +240,7 @@ final class AppState: ObservableObject {
     func rename(_ node: Node) {
         later {
             guard let name = Prompt.text(node.kind == .folder ? "Rename folder" : "Rename link", value: node.name) else { return }
-            self.store.update { $0.mutateNode(node.id) { $0.name = name } }
+            self.change(node, "Rename “\(node.name)”", \.name, to: name)
         }
     }
 
@@ -222,21 +248,166 @@ final class AppState: ObservableObject {
         later {
             guard let raw = Prompt.text("Edit link address", value: node.url ?? ""),
                   let url = Browsers.normalizedURL(raw) else { return }
-            self.store.update { $0.mutateNode(node.id) { $0.url = url.absoluteString } }
+            self.change(node, "Edit “\(node.name)”", \.url, to: url.absoluteString)
         }
     }
 
-    func delete(_ node: Node) {
-        later {
-            if node.kind == .folder, !(node.children ?? []).isEmpty {
-                guard Prompt.confirm("Delete the folder “\(node.name)” and everything in it?", button: "Delete") else { return }
+    /// Changes one thing about a saved item, in a way that can be undone.
+    func change<V>(_ node: Node, _ label: String, _ key: WritableKeyPath<Node, V>, to value: V) {
+        guard let old = store.library.locate(node.id)?.node[keyPath: key] else { return }
+        store.update { $0.mutateNode(node.id) { $0[keyPath: key] = value } }
+        undo.add(label) { [store] in store.update { $0.mutateNode(node.id) { $0[keyPath: key] = old } } }
+    }
+
+    /// No confirmation: it can be undone.
+    func delete(_ node: Node) { delete([node.id]) }
+
+    func delete(_ ids: Set<UUID>) {
+        let nodes = store.library.outermost(ids)
+        guard !nodes.isEmpty else { return }
+        rearrange(nodes, nodes.count == 1 ? "Delete “\(nodes[0].name)”" : "Delete \(nodes.count) items", offered: true) { lib in
+            for n in nodes { lib.removeNode(n.id) }
+        }
+        clearSelection()
+    }
+
+    func move(_ id: UUID, toSpace: UUID, folder: UUID? = nil) { move([id], toSpace: toSpace, folder: folder) }
+
+    func move(_ ids: Set<UUID>, toSpace: UUID, folder: UUID? = nil) {
+        let nodes = store.library.outermost(ids)
+        guard !nodes.isEmpty else { return }
+        rearrange(nodes, Self.moveLabel(nodes)) { lib in
+            for n in nodes { lib.moveNode(n.id, toSpace: toSpace, folder: folder) }
+        }
+    }
+
+    private static func moveLabel(_ nodes: [Node]) -> String {
+        nodes.count == 1 ? "Move “\(nodes[0].name)”" : "Move \(nodes.count) items"
+    }
+
+    /// Moves or removes items and remembers where they were.
+    func rearrange(_ nodes: [Node], _ label: String, offered: Bool = false, _ f: (inout Library) -> Void) {
+        let before = nodes.compactMap { n in store.library.place(of: n.id).map { (n, $0) } }
+        store.update(f)
+        undo.add(label, offered: offered) { [store] in
+            // Last first, so the item each one sat above is already back.
+            store.update { lib in for (n, place) in before.reversed() { lib.restore(n, to: place) } }
+        }
+    }
+
+    // MARK: Undo
+
+    func undoLast() {
+        if let what = undo.undo() { Toast.show("Undone: \(what)", symbol: "arrow.uturn.backward") } else { NSSound.beep() }
+    }
+
+    // MARK: Several items
+
+    /// A click with ⌘ (adds or removes one) or ⇧ (everything from the last one). False for a plain click.
+    func selectClick(_ id: UUID, in space: UUID, flags: NSEvent.ModifierFlags) -> Bool {
+        if flags.contains(.shift), let from = selectionAnchor,
+           let order = store.library.spaces.first(where: { $0.id == space })?.items.visibleIDs(),
+           let a = order.firstIndex(of: from), let b = order.firstIndex(of: id) {
+            selection.formUnion(order[min(a, b)...max(a, b)])
+            return true
+        }
+        guard flags.contains(.command) || flags.contains(.shift) else { clearSelection(); return false }
+        if selection.remove(id) == nil { selection.insert(id) }
+        selectionAnchor = id
+        return true
+    }
+
+    func clearSelection() {
+        if !selection.isEmpty { selection = [] }
+        selectionAnchor = nil
+    }
+
+    /// The items an action on this one is about: the whole selection when it is part of it.
+    func targets(of id: UUID) -> Set<UUID> { selection.contains(id) ? selection : [id] }
+
+    func openSelection() {
+        for (i, s) in store.library.spaces.enumerated() {
+            for n in store.library.outermost(selection) where store.library.locate(n.id)?.spaceIndex == i {
+                if n.kind == .folder { openAll(in: n, spaceID: s.id) } else { open(node: n, spaceID: s.id) }
             }
-            self.store.update { $0.removeNode(node.id) }
+        }
+        clearSelection()
+    }
+
+    /// Puts the selected items in a new folder, where the first of them was.
+    func groupSelection() {
+        let ids = selection
+        later {
+            let nodes = self.store.library.outermost(ids)
+            guard let first = nodes.first, let name = Prompt.text("New folder with \(nodes.count) items", placeholder: "Name") else { return }
+            let folder = Node.folder(name)
+            self.rearrange(nodes, "New folder “\(name)”") { lib in
+                guard let at = lib.locate(first.id)?.spaceIndex,
+                      lib.spaces[at].items.insertNode(folder, beside: first.id, after: false) else { return }
+                let space = lib.spaces[at].id
+                for n in nodes { lib.moveNode(n.id, toSpace: space, folder: folder.id) }
+            }
+            // Undoing it also takes the folder away again, if nothing else was put in it.
+            if let step = self.undo.last {
+                self.undo.replaceLast { [store = self.store] in
+                    step.undo()
+                    store.update { lib in
+                        if lib.locate(folder.id)?.node.children?.isEmpty == true { lib.removeNode(folder.id) }
+                    }
+                }
+            }
+            self.clearSelection()
         }
     }
 
-    func move(_ id: UUID, toSpace: UUID, folder: UUID? = nil) {
-        store.update { $0.moveNode(id, toSpace: toSpace, folder: folder) }
+    // MARK: Tab sets
+
+    /// Saves the browser window in front (of the browser the sidebar is with) as a folder.
+    func saveWindow(_ tab: LiveTab? = nil) {
+        let bid = tab?.browserID ?? attachedBrowserID ?? lastBrowserID
+        guard let window = tab?.windowID ?? tabs.tabs.first(where: { $0.browserID == bid })?.windowID, let sid = currentSpace?.id else {
+            Toast.show("No browser window to save", symbol: "exclamationmark.circle"); return
+        }
+        let list = tabs.tabs.filter { $0.browserID == bid && $0.windowID == window && LiveTabsModel.isMovable($0) }
+        guard !list.isEmpty else { Toast.show("This window has no pages to save", symbol: "exclamationmark.circle"); return }
+        later {
+            let f = DateFormatter()
+            f.dateStyle = .medium
+            f.timeStyle = .short
+            guard let name = Prompt.text("Save \(list.count) tab\(list.count == 1 ? "" : "s") as a folder", value: "Tabs, \(f.string(from: Date()))") else { return }
+            var folder = Node.folder(name, children: list.map { Node.link($0.displayTitle, url: $0.url) })
+            folder.tabSet = true
+            folder.expanded = false
+            self.add(folder, to: sid, label: "Save window")
+            Toast.show("Window saved", symbol: "macwindow")
+        }
+    }
+
+    /// Adds a ready-made item to a space; undoing removes it.
+    func add(_ node: Node, to space: UUID, label: String) {
+        store.update { lib in if let i = lib.spaceIndex(space) { lib.spaces[i].items.append(node) } }
+        undo.add(label) { [store] in store.update { $0.removeNode(node.id) } }
+    }
+
+    /// Opens every link of a folder in a browser window of its own.
+    func openWindow(_ folder: Node, spaceID: UUID) {
+        let urls = (folder.children ?? []).flattenedLinks().compactMap { $0.node.url.flatMap(URL.init(string:)) }
+        guard !urls.isEmpty else { return }
+        let space = store.library.spaces.first { $0.id == spaceID }
+        let bid = space?.browserBundleID ?? (Prefs.defaultBrowser.isEmpty ? attachedBrowserID ?? Browsers.systemDefaultID : Prefs.defaultBrowser)
+        guard let bid, let script = LiveTabsModel.windowScript(urls, in: bid) else {
+            openAll(in: folder, spaceID: spaceID); return
+        }
+        AppleScript.queue.async {
+            let error = AppleScript.run(script).1
+            DispatchQueue.main.async {
+                if let error {
+                    BrowserAttach.log("new window: \(error)")
+                    Toast.show("Couldn't open a window in \(Browsers.name(bid))", symbol: "exclamationmark.circle")
+                }
+                self.tabs.refresh()
+            }
+        }
     }
 
     /// Handles strings dropped on the sidebar: internal node moves, or URLs (links dragged from a browser, live tabs).
@@ -252,22 +423,31 @@ final class AppState: ObservableObject {
             if spot != nil, let id { spot = (id, true) }
         }
         for item in drop.items {
-            if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))) {
-                if let s = spot {
-                    var ok = false
-                    store.update { ok = $0.moveNode(id, beside: s.id, after: s.after) }
-                    if ok { placed(id) }
-                } else if store.library.locate(id) != nil {
-                    move(id, toSpace: sid, folder: folder)
+            let ids = DragID.nodeIDs(item)
+            if !ids.isEmpty {
+                let nodes = store.library.outermost(ids)
+                guard !nodes.isEmpty else { continue }
+                if spot != nil {
+                    rearrange(nodes, Self.moveLabel(nodes)) { lib in
+                        for n in nodes { if let s = spot, lib.moveNode(n.id, beside: s.id, after: s.after) { placed(n.id) } }
+                    }
+                } else {
+                    move(ids, toSpace: sid, folder: folder)
                     handled = true
                 }
+                clearSelection()
             } else if item.hasPrefix(DragID.pinPrefix), let id = UUID(uuidString: String(item.dropFirst(DragID.pinPrefix.count))),
                       let p = store.library.pinned.first(where: { $0.id == id }), let s = p.url, let url = URL(string: s) {
                 // A pinned tile dropped on a space: save a copy there, the pin stays.
                 placed(addLink(url, name: p.name, spaceID: sid, folder: folder, beside: spot))
             } else {
-                for line in item.split(whereSeparator: \.isNewline) {
-                    if let url = Browsers.normalizedURL(String(line)) { placed(addLink(url, name: drop.names[item], spaceID: sid, folder: folder, beside: spot)) }
+                let lines = item.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }
+                var links = lines.compactMap { Browsers.normalizedURL(String($0)) }
+                // Text that isn't just links becomes a clip.
+                if links.count < lines.count { links = [] }
+                if links.isEmpty, !DragID.isInternal(item) { handled = addClip(item, to: sid) || handled }
+                for url in links {
+                    placed(addLink(url, name: drop.names[item], spaceID: sid, folder: folder, beside: spot))
                 }
             }
         }
@@ -314,7 +494,15 @@ final class AppState: ObservableObject {
     }
 
     func unpin(_ id: UUID) {
+        guard let i = store.library.pinned.firstIndex(where: { $0.id == id }) else { return }
+        let node = store.library.pinned[i]
         store.update { $0.pinned.removeAll { $0.id == id } }
+        undo.add("Unpin “\(node.name)”", offered: true) { [store] in
+            store.update { lib in
+                guard !lib.pinned.contains(where: { $0.id == id }) else { return }
+                lib.pinned.insert(node, at: min(i, lib.pinned.count))
+            }
+        }
     }
 
     func isPinned(_ url: String?) -> Bool { store.library.pinned.contains { Self.sameURL($0.url, url) } }
@@ -377,10 +565,11 @@ final class AppState: ObservableObject {
         for item in drop.items {
             if item.hasPrefix(DragID.pinPrefix), let id = UUID(uuidString: String(item.dropFirst(DragID.pinPrefix.count))) {
                 movePin(id, before: before); handled = true
-            } else if item.hasPrefix(DragID.prefix), let id = UUID(uuidString: String(item.dropFirst(DragID.prefix.count))),
-                      let node = store.library.locate(id)?.node, node.kind == .link,
-                      let s = node.url, let url = URL(string: s) {
-                pin(url, name: node.name, before: before); handled = true
+            } else if !DragID.nodeIDs(item).isEmpty {
+                for node in store.library.outermost(DragID.nodeIDs(item)) where node.kind == .link {
+                    if let s = node.url, let url = URL(string: s) { pin(url, name: node.name, before: before); handled = true }
+                }
+                clearSelection()
             } else {
                 for line in item.split(whereSeparator: \.isNewline) {
                     if let url = Browsers.normalizedURL(String(line)) { pin(url, name: drop.names[item], before: before); handled = true }
@@ -517,6 +706,24 @@ final class AppState: ObservableObject {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
+    /// Duplicates and dead links.
+    func openCleanUp() {
+        later {
+            if self.cleanUpWindow == nil {
+                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 620),
+                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+                w.title = "Clean Up Links"
+                w.contentView = NSHostingView(rootView: CleanUpView().environmentObject(self).environmentObject(self.store))
+                w.isReleasedWhenClosed = false
+                w.center()
+                self.cleanUpWindow = w
+            }
+            self.sidebar.hide()
+            NSApp.activate()
+            self.cleanUpWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
+
     /// The "Switch Automatically…" window of a space.
     func editSpaceRules(_ id: UUID) {
         later {
@@ -544,7 +751,11 @@ final class AppState: ObservableObject {
 
 enum DragID {
     static let prefix = "powabar-node:"
-    static func make(_ id: UUID) -> String { prefix + id.uuidString }
+    static func make(_ id: UUID) -> String { make([id]) }
+    static func make(_ ids: Set<UUID>) -> String { prefix + ids.map(\.uuidString).joined(separator: ",") }
+    static func nodeIDs(_ s: String) -> Set<UUID> {
+        s.hasPrefix(prefix) ? Set(s.dropFirst(prefix.count).split(separator: ",").compactMap { UUID(uuidString: String($0)) }) : []
+    }
     /// Pinned tiles being reordered.
     static let pinPrefix = "powabar-pin:"
     static func pin(_ id: UUID) -> String { pinPrefix + id.uuidString }
@@ -576,6 +787,32 @@ enum Prompt {
         let r = alert.runModal()
         let s = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return r == .alertFirstButtonReturn && !s.isEmpty ? s : nil
+    }
+
+    /// Several lines; spaces and line breaks are kept as typed.
+    static func longText(_ title: String, value: String, code: Bool) -> String? {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 460, height: 240)
+        scroll.borderType = .bezelBorder
+        guard let tv = scroll.documentView as? NSTextView else { return nil }
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.font = code ? .monospacedSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 13)
+        tv.string = value
+        alert.accessoryView = scroll
+        alert.window.initialFirstResponder = tv
+        alert.layout()
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        let r = alert.runModal()
+        return r == .alertFirstButtonReturn && !tv.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? tv.string : nil
     }
 
     static func confirm(_ title: String, message: String = "", button: String) -> Bool {

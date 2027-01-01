@@ -19,13 +19,21 @@ Native Swift/SwiftUI, macOS 14+, MIT licensed. No account, no telemetry.
 - **Spaces** – each with its own color, icon and (optionally) its own browser. Drag the space buttons at the bottom to reorder them (or right-click › Move Left / Move Right).
 - **Spaces that switch by themselves** – right-click a space › Switch Automatically… and pick the network you're on, a display being connected, days and hours: Home on your home Wi-Fi, Work on weekdays 9–18 or when the office monitor is plugged in. When several fit, the one with more conditions wins; picking a space by hand sticks until the situation changes. Networks are recognised by their router, so it works on Wi-Fi and Ethernet with no extra permission.
 - **Folders and links** – drag to reorder (a line shows where the item will land), into folders or onto another space; drop links or tabs from the browser to save them; page titles are fetched automatically.
+- **Clips** – a shelf for pieces of text, one per space: drop selected text on it or press ⌘⌃C to keep what you copied; click a clip to copy it, drag it into a page or form. Name them, keep some at the top, edit them, find them from ⌘⌃K; code shows in a fixed-width font. Kept in `clips.json` on your Mac (and in your backups, unless you turn that off). A list of what you copied lately is available too: off by default, in memory only, and without what password managers mark as secret.
+- **Several at once** – ⌘-click and ⇧-click pick items to move, open, group in a folder or delete together.
+- **Undo** – ⌘Z in the sidebar (or the Undo button that shows after deleting) takes back deletions, moves, renames and imports, until PowaBar quits.
+- **Windows as folders** – the window button next to "Open tabs" saves the whole window as a folder; its arrow reopens it as a window. Any folder can be opened in a new window from its menu (Safari and Chromium browsers).
+- **Import bookmarks** – + › Import Bookmarks reads Chrome and other Chromium browsers directly, and Safari, Firefox or any other browser from an exported bookmarks file, folders included.
+- **Clean up links** – + › Clean Up Links… lists pages saved more than once and checks which saved pages no longer exist.
+- **Your looks** – an icon and a colour for each folder, and compact rows in Settings › General.
 - **Open tabs** – live list of tabs in Safari and Chromium browsers (Chrome, Arc, Brave, Edge, Vivaldi, Opera…): click to switch, hover to close, drag to save. **Move tabs between browsers**: drag a tab onto another browser's name, or right-click › Move to (a whole browser: right-click its name › Move All Tabs to). When the sidebar is attached, the stack button next to "Open tabs" shows every browser's tabs.
 - **Tab Parking** – turn it on in Settings › Spaces & Tabs: tabs you haven't looked at for a while (12 hours to 2 weeks), in every browser, close by themselves and wait in the sidebar's **Parked** list, where a click reopens them in the browser they came from; save or pin them from the right-click menu, or find them from the search box. They're forgotten after a week, a month or three. Pinned pages, the tab in front of each window and sites you list are never parked; right-click a tab › Park Tab to park one now.
 - **Obsidian** – ⌘⌃N (or the pencil at the top of the sidebar) makes a note in your vault about the page in front, with the text you selected quoted and the address in the frontmatter (`source:`, like Obsidian Web Clipper); on a page that already has a note, the quote is added to it. Pages with a note show it under the search box and their tabs get a note mark, and notes turn up in the search box and the command panel. PowaBar finds the vault open in Obsidian by itself (or pick one in Settings › Obsidian) and just reads and writes its Markdown files: no plugin needed.
+- **Notion** – ⌘⌃M (or the button at the top of the sidebar) saves the page in front to a Notion database or page you choose, with its address and the text you selected; clips can be sent too, and Notion pages turn up in the search box and the command panel. Connect it in Settings › Notion with an integration key of your own (stored in the Keychain); PowaBar sees only the pages you connect to it.
 - **Command panel (⌘⌃K)** – fuzzy search across saved links, open tabs, spaces and commands; ⇧↩ searches the web; ⌃↩ asks Claude.
 - **Ask Claude** – streaming answers from the Anthropic API with your own key (stored in the Keychain).
 - **MCP server** – `PowaBar --mcp` lets Claude Code / Claude Desktop search, add, move, open links and read or save your open tabs.
-- **iCloud backup** – bookmarks, pinned pages and settings are backed up to iCloud Drive › PowaBar › Backups a couple of minutes after a change and at least daily (each Mac keeps its newest 30). Restore from Settings › Backup; on a new Mac, PowaBar offers the latest backup at first launch. The Claude API key is never included.
+- **iCloud backup** – bookmarks, pinned pages and settings are backed up to iCloud Drive › PowaBar › Backups a couple of minutes after a change and at least daily (each Mac keeps its newest 30). Restore from Settings › Backup; on a new Mac, PowaBar offers the latest backup at first launch. The Claude and Notion keys are never included.
 - **Your data is a file** – `~/Library/Application Support/PowaBar/library.json`, readable and watched live: sync it with Git, Syncthing or any cloud folder.
 
 ## Install
@@ -36,7 +44,7 @@ brew install --cask massan71/tap/powabar
 
 Or download the zip from [Releases](https://github.com/massan71/PowaBar/releases), unzip it and move `PowaBar.app` to `/Applications`.
 PowaBar is signed with its own certificate (no Apple Developer ID) and is not notarized: the Homebrew cask removes the quarantine flag so it opens right away; a downloaded copy has to be allowed once in System Settings › Privacy & Security › Open Anyway.
-Update with `brew upgrade --cask powabar`, remove with `brew uninstall --cask powabar` (`--zap` also removes your library and settings).
+PowaBar asks GitHub once a day whether there is a newer version and tells you in the sidebar (can be turned off in Settings › General); it never installs anything by itself. Update with `brew upgrade --cask powabar`, remove with `brew uninstall --cask powabar` (`--zap` also removes your library and settings).
 
 ## Build
 
@@ -68,8 +76,11 @@ Releases: `scripts/release.sh <version> <notes.md>` builds a universal app, veri
 | ⌘⌃S | Save the current browser page |
 | ⌘⌃P | Pin the current browser page |
 | ⌘⌃N | Note in Obsidian on the current page |
+| ⌘⌃C | Keep the text on the clipboard as a clip |
+| ⌘⌃M | Save the current page to Notion |
 | ⌘⌃L | Move the sidebar to the other side |
 | ⌘⌃→ / ⌘⌃← | Next / previous space |
+| ⌘Z | Undo (in the sidebar) |
 
 ## Use with Claude Code
 
@@ -79,7 +90,8 @@ claude mcp add -s user powabar -- /Applications/PowaBar.app/Contents/MacOS/PowaB
 
 Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `create_space`, `move_space`,
 `move_item`, `rename_item`, `delete_item`, `list_pinned`, `pin_url`, `unpin`, `open_url`, `get_open_tabs`,
-`move_tabs`, `save_open_tabs`, `list_parked`, `park_tabs`, `reopen_parked`.
+`move_tabs`, `save_open_tabs`, `list_parked`, `park_tabs`, `reopen_parked`,
+`list_clips`, `get_clip`, `add_clip`, `delete_clip`.
 
 ## Development
 
@@ -91,4 +103,4 @@ Tools: `list_spaces`, `list_items`, `search`, `add_link`, `create_folder`, `crea
 ## Roadmap
 
 Custom shortcuts · Firefox/Zen tabs · smart folders and tags ·
-undo/trash · import from Arc and browser bookmarks · localization.
+import from Arc · localization.

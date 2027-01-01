@@ -6,6 +6,7 @@ struct SidebarView: View {
     @EnvironmentObject var obsidian: Obsidian
     @EnvironmentObject var store: Store
     @EnvironmentObject var tabs: LiveTabsModel
+    @EnvironmentObject var notion: Notion
     @AppStorage("liveTabs") private var liveTabsOn = true
     @AppStorage("side") private var side = "left"
     @AppStorage("tabsExpanded") private var tabsExpanded = true
@@ -49,6 +50,7 @@ struct SidebarView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         if liveTabsOn { liveTabsSection }
                         ParkedSection()
+                        ClipsSection()
                         spaceSection
                     }
                     .padding(.horizontal, 8)
@@ -59,6 +61,7 @@ struct SidebarView: View {
                 .acceptsDrops { drop in
                     state.handleDrop(drop, spaceID: space?.id, folder: nil)
                 } isTargeted: { rootDropTarget = $0 }
+                NoticeBar()
                 footer
             }
             ResizeHandle()
@@ -93,6 +96,9 @@ struct SidebarView: View {
             if obsidian.isReady {
                 IconButton(symbol: "square.and.pencil", help: "Note in Obsidian on this page, with the selected text (⌘⌃N)") { state.noteOnFrontmostPage() }
             }
+            if notion.isReady {
+                IconButton(symbol: "square.and.arrow.up", help: "Save this page to Notion, with the selected text (⌘⌃M)") { state.saveFrontmostToNotion() }
+            }
             IconButton(symbol: "magnifyingglass", help: "Command panel (⌘⌃K)") { state.command.show() }
             IconButton(symbol: "gearshape", help: "Settings") { state.openSettings() }
         }
@@ -106,6 +112,15 @@ struct SidebarView: View {
     @ViewBuilder private var liveTabsSection: some View {
         HStack(spacing: 0) {
             SectionHeader(title: "Open tabs", count: visibleGroups.reduce(0) { $0 + $1.tabs.count }, expanded: $tabsExpanded)
+            if !tabs.tabs.isEmpty {
+                Button { state.saveWindow() } label: {
+                    Image(systemName: "macwindow.badge.plus").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Save this window's tabs as a folder")
+                .padding(.trailing, 2)
+            }
             if state.attachedBrowserID != nil && tabs.groups.count > 1 {
                 Button { tabsAllBrowsers.toggle() } label: {
                     Image(systemName: tabsAllBrowsers ? "square.stack.3d.up.fill" : "square.stack.3d.up")
@@ -197,6 +212,16 @@ struct SidebarView: View {
                 Button("Save Current Browser Page  ⌘⌃S") { state.saveFrontmostPage() }
                 Button("Pin Current Browser Page  ⌘⌃P") { state.pinFrontmostPage() }
                 Button("New Folder…") { state.promptNewFolder() }
+                Button("Save Window as Folder…") { state.saveWindow() }
+                Button("Keep Clipboard as Clip  ⌘⌃C") { state.clipFromClipboard() }
+                Divider()
+                Button(state.undo.last.map { "Undo \($0.label)" } ?? "Undo") { state.undoLast() }.disabled(state.undo.last == nil)
+                Menu("Import Bookmarks") {
+                    ForEach(BookmarkImport.sources()) { s in Button("From \(s.name)…") { state.importBookmarks(from: s) } }
+                    Divider()
+                    Button("From a File…") { state.importBookmarksFile() }
+                }
+                Button("Clean Up Links…") { state.openCleanUp() }
                 Divider()
                 Button("New Space…") { state.promptNewSpace() }
             } label: {
@@ -219,8 +244,17 @@ struct NodeRow: View {
     let node: Node
     let spaceID: UUID
     let depth: Int
+    @AppStorage("compactRows") private var compact = false
     @Local private var hover = false
     @Local private var dropSpot: RowDrop.Spot? = nil
+
+    private var selected: Bool { state.selection.contains(node.id) }
+    private var folderSymbol: String {
+        if let s = node.symbol { return s }
+        if node.tabSet == true { return "macwindow" }
+        return node.expanded ? "folder.fill" : "folder"
+    }
+    private var folderStyle: AnyShapeStyle { node.colorHex.map { AnyShapeStyle(Color(hex: $0)) } ?? AnyShapeStyle(.tint) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -241,8 +275,8 @@ struct NodeRow: View {
                     .rotationEffect(.degrees(node.expanded ? 90 : 0))
                     .foregroundStyle(.secondary)
                     .frame(width: 10)
-                Image(systemName: node.expanded ? "folder.fill" : "folder")
-                    .foregroundStyle(.tint)
+                Image(systemName: folderSymbol)
+                    .foregroundStyle(folderStyle)
                     .frame(width: 16)
             } else {
                 Favicon(url: node.url)
@@ -251,17 +285,24 @@ struct NodeRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
-            if node.kind == .folder && !node.expanded {
+            if node.tabSet == true && hover {
+                Button { state.openWindow(node, spaceID: spaceID) } label: {
+                    Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Reopen as a window")
+            } else if node.kind == .folder && !node.expanded {
                 Text("\((node.children ?? []).count)").font(.caption2).foregroundStyle(.tertiary)
             }
         }
-        .font(.system(size: 13))
+        .font(.system(size: RowSize.font(compact)))
         .padding(.leading, CGFloat(depth) * 14 + 6)
         .padding(.trailing, 6)
-        .frame(height: 28)
+        .frame(height: RowSize.height(compact))
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(dropSpot == .into ? Color.accentColor.opacity(0.25) : hover ? Color.primary.opacity(0.08) : .clear)
+                .fill(dropSpot == .into || selected ? Color.accentColor.opacity(0.25) : hover ? Color.primary.opacity(0.08) : .clear)
         )
         // The gap between rows belongs to the rows, so a drop there isn't taken by the list behind them.
         .padding(.vertical, 0.5)
@@ -275,12 +316,15 @@ struct NodeRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture {
+            if state.selectClick(node.id, in: spaceID, flags: NSEvent.modifierFlags) { return }
             if node.kind == .folder { state.toggleFolder(node.id) } else { state.open(node: node, spaceID: spaceID) }
         }
         .help(node.url ?? node.name)
-        .contextMenu { NodeMenu(node: node, spaceID: spaceID) }
-        .draggable(DragID.make(node.id))
-        .onDrop(of: Dropped.types, delegate: RowDrop(state: state, node: node, spaceID: spaceID, spot: $dropSpot))
+        .contextMenu {
+            if selected && state.selection.count > 1 { SelectionMenu(spaceID: spaceID) } else { NodeMenu(node: node, spaceID: spaceID) }
+        }
+        .draggable(DragID.make(state.targets(of: node.id)))
+        .onDrop(of: Dropped.types, delegate: RowDrop(state: state, node: node, spaceID: spaceID, rowHeight: RowSize.height(compact) + 1, spot: $dropSpot))
     }
 }
 
@@ -288,15 +332,14 @@ struct NodeRow: View {
 /// the middle of a folder puts it inside.
 struct RowDrop: DropDelegate {
     enum Spot { case before, into, after }
-    static let rowHeight: CGFloat = 29
-
     let state: AppState
     let node: Node
     let spaceID: UUID
+    let rowHeight: CGFloat
     @Binding var spot: Spot?
 
     private func spot(at y: CGFloat) -> Spot {
-        let f = y / Self.rowHeight
+        let f = y / rowHeight
         guard node.kind == .folder else { return f < 0.5 ? .before : .after }
         if f < 0.25 { return .before }
         // Below an open folder's row come its own items, so "after" would be misleading there.
@@ -325,10 +368,34 @@ struct RowDrop: DropDelegate {
     }
 }
 
+/// Right-click on one of several selected items.
+struct SelectionMenu: View {
+    @EnvironmentObject var state: AppState
+    let spaceID: UUID
+
+    var body: some View {
+        let n = state.selection.count
+        Button("Open \(n) Items") { state.openSelection() }
+        Button("New Folder with Selection…") { state.groupSelection() }
+        Menu("Move to Space") {
+            ForEach(state.store.library.spaces) { sp in
+                Button(sp.name) { state.move(state.selection, toSpace: sp.id); state.clearSelection() }
+            }
+        }
+        Button("Clear Selection") { state.clearSelection() }
+        Divider()
+        Button("Delete \(n) Items", role: .destructive) { state.delete(state.selection) }
+    }
+}
+
 struct NodeMenu: View {
     @EnvironmentObject var state: AppState
     let node: Node
     let spaceID: UUID
+
+    static let symbols = ["star", "heart", "bookmark", "tag", "flag", "house", "briefcase", "book", "graduationcap", "hammer",
+                          "wrench.and.screwdriver", "server.rack", "network", "terminal", "paintbrush", "photo", "film",
+                          "music.note", "gamecontroller", "cart", "creditcard", "airplane", "car", "fork.knife", "leaf", "lightbulb"]
 
     var body: some View {
         if node.kind == .link, let s = node.url, let url = URL(string: s) {
@@ -352,10 +419,23 @@ struct NodeMenu: View {
             Button("Edit Address…") { state.editURL(node) }
         } else {
             Button("Open All Links") { state.openAll(in: node, spaceID: spaceID) }
+            Button("Open in New Window") { state.openWindow(node, spaceID: spaceID) }
             Button("New Link Here…") { state.promptNewLink(spaceID: spaceID, folder: node.id) }
             Button("New Folder Here…") { state.promptNewFolder(spaceID: spaceID, parent: node.id) }
             Divider()
             Button("Rename…") { state.rename(node) }
+            Menu("Icon") {
+                Button("Folder") { state.change(node, "Change icon", \.symbol, to: nil) }
+                ForEach(Self.symbols, id: \.self) { sym in
+                    Button { state.change(node, "Change icon", \.symbol, to: sym) } label: { Label(sym, systemImage: sym) }
+                }
+            }
+            Menu("Color") {
+                Button(node.colorHex == nil ? "✓ Same as Space" : "Same as Space") { state.change(node, "Change color", \.colorHex, to: nil) }
+                ForEach(SpaceMenu.colors, id: \.1) { name, hex in
+                    Button(node.colorHex == hex ? "✓ \(name)" : name) { state.change(node, "Change color", \.colorHex, to: hex) }
+                }
+            }
         }
         let others = state.store.library.spaces.filter { $0.id != spaceID }
         if !others.isEmpty {
@@ -420,6 +500,8 @@ struct LiveTabRow: View {
     @EnvironmentObject var tabs: LiveTabsModel
     @EnvironmentObject var obsidian: Obsidian
     let tab: LiveTab
+    @EnvironmentObject var notion: Notion
+    @AppStorage("compactRows") private var compact = false
     @Local private var hover = false
 
     var body: some View {
@@ -440,9 +522,9 @@ struct LiveTabRow: View {
                 .help("Close tab")
             }
         }
-        .font(.system(size: 13))
+        .font(.system(size: RowSize.font(compact)))
         .padding(.horizontal, 6)
-        .frame(height: 28)
+        .frame(height: RowSize.height(compact))
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(tab.active ? Color.accentColor.opacity(0.16) : hover ? Color.primary.opacity(0.08) : .clear)
@@ -464,6 +546,8 @@ struct LiveTabRow: View {
                     ForEach(notes) { n in Button("Open Note “\(n.title)”") { obsidian.open(n) } }
                 }
             }
+            if notion.isReady { Button("Save to Notion") { state.saveToNotion(tab: tab) } }
+            Button("Save Window as Folder…") { state.saveWindow(tab) }
             Menu("Move to") {
                 ForEach(Browsers.installed.filter { $0.bundleID != tab.browserID }) { b in
                     Button(b.name) { MoveTabs.run([tab], to: b.bundleID, tabs: tabs) }
@@ -873,6 +957,8 @@ struct WebSearchField: View {
         case .tab(let t): state.tabs.activate(t)
         case .parked(let p): state.parking.reopen(p)
         case .note(let n): state.obsidian.open(n)
+        case .notion(let n): state.notion.open(n.url)
+        case .clip(let c): state.copyClip(c.text)
         case .link(let n):
             if let s = n.url, let u = URL(string: s) { state.open(u, browser: state.attachedBrowserID) }
         case .web(let phrase):
@@ -888,8 +974,8 @@ struct SuggestionRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            if case .note = item.kind {
-                Image(systemName: "note.text")
+            if let symbol = item.symbol {
+                Image(systemName: symbol)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(width: 14, height: 14)
