@@ -22,11 +22,8 @@ struct SidebarView: View {
     }
     private var accent: Color { Color(hex: space?.colorHex ?? "#7C5CFF") }
 
-    /// Attached: the window's own corner radius on the outer corners, square where it meets the browser.
-    private var corners: VisualEffect.Corners {
-        guard state.sidebarAttached else { return .all(12) }
-        return side == "left" ? .leading(VisualEffect.windowRadius) : .trailing(VisualEffect.windowRadius)
-    }
+    /// Attached: the same corners as the browser window, also where the two meet (its corners are round there too).
+    private var corners: VisualEffect.Corners { .all(state.sidebarAttached ? VisualEffect.windowRadius : 12) }
     private var shape: UnevenRoundedRectangle {
         let c = corners
         return UnevenRoundedRectangle(topLeadingRadius: c.tl, bottomLeadingRadius: c.bl,
@@ -592,8 +589,6 @@ struct VisualEffect: NSViewRepresentable {
     struct Corners: Equatable {
         var tl: CGFloat, bl: CGFloat, br: CGFloat, tr: CGFloat
         static func all(_ r: CGFloat) -> Corners { Corners(tl: r, bl: r, br: r, tr: r) }
-        static func leading(_ r: CGFloat) -> Corners { Corners(tl: r, bl: r, br: 0, tr: 0) }
-        static func trailing(_ r: CGFloat) -> Corners { Corners(tl: 0, bl: 0, br: r, tr: r) }
         var maxRadius: CGFloat { max(tl, bl, br, tr) }
     }
     /// Corner radius of a standard macOS window with a toolbar (measured on Chrome/Safari).
